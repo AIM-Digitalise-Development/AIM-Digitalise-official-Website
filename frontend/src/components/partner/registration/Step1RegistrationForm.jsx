@@ -312,20 +312,6 @@ const Step1RegistrationForm = ({ onSuccess, initialValues, initialFiles, partner
               <input
                 type="radio"
                 name="is_master_partner"
-                value="yes"
-                checked={form.is_master_partner === 'yes'}
-                onChange={handleChange}
-                required
-                className="w-4 h-4 text-aim-gold accent-aim-gold cursor-pointer"
-              />
-              <span className={`font-bold transition-colors ${form.is_master_partner === 'yes' ? 'text-aim-gold' : 'text-slate-300 group-hover:text-white'}`}>
-                Master Partner
-              </span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer text-xs text-white group">
-              <input
-                type="radio"
-                name="is_master_partner"
                 value="no"
                 checked={form.is_master_partner === 'no'}
                 onChange={handleChange}
@@ -334,6 +320,20 @@ const Step1RegistrationForm = ({ onSuccess, initialValues, initialFiles, partner
               />
               <span className={`font-semibold transition-colors ${form.is_master_partner === 'no' ? 'text-aim-gold' : 'text-slate-300 group-hover:text-white'}`}>
                 Associate Partner
+              </span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer text-xs text-white group">
+              <input
+                type="radio"
+                name="is_master_partner"
+                value="yes"
+                checked={form.is_master_partner === 'yes'}
+                onChange={handleChange}
+                required
+                className="w-4 h-4 text-aim-gold accent-aim-gold cursor-pointer"
+              />
+              <span className={`font-bold transition-colors ${form.is_master_partner === 'yes' ? 'text-aim-gold' : 'text-slate-300 group-hover:text-white'}`}>
+                Master Partner
               </span>
             </label>
           </div>
