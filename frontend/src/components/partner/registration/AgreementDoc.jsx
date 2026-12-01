@@ -1,7 +1,16 @@
 import React from 'react'
 import logo from '../../../assets/images/logo.png'
+import NepalMasterAgreementDoc from './NepalMasterAgreementDoc'
 
 const AgreementDoc = ({ partnerData, forPdf = false }) => {
+  const isMaster = partnerData?.rank === 'master' || partnerData?.partner_type === 'master' || partnerData?.is_master_partner === 'yes'
+  const countryVal = (partnerData?.country || partnerData?.country_code || '').toString().trim().toUpperCase()
+  const isNepal = countryVal === 'NEPAL' || countryVal === 'NP'
+
+  if (isMaster && isNepal) {
+    return <NepalMasterAgreementDoc partnerData={partnerData} forPdf={forPdf} />
+  }
+
   const today = new Date()
   const dayStr = String(today.getDate()).padStart(2, '0')
   const months = [
@@ -33,7 +42,6 @@ const AgreementDoc = ({ partnerData, forPdf = false }) => {
   const partnerName = partnerData?.partner_name || '_________________________'
   const orgName = partnerData?.organization_name || '_________________________'
 
-  const isMaster = partnerData?.rank === 'master' || partnerData?.partner_type === 'master' || partnerData?.is_master_partner === 'yes'
   const partnerRole = isMaster ? 'Master Partner' : 'Associate Partner'
   const partnerRoleUpper = isMaster ? 'MASTER PARTNER' : 'ASSOCIATE PARTNER'
   const partnerRolePlural = isMaster ? 'Master Partners' : 'Associate Partners'

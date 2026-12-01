@@ -5,28 +5,37 @@ const RegistrationSuccess = ({ partnerData, verifyData, step1FormValues }) => {
   const token = verifyData?.data?.token || verifyData?.token || ''
   const partner = verifyData?.data?.partner || verifyData?.partner || {}
   const isNepal = partnerData?.country === 'Nepal' || partnerData?.country_code === 'NP' || partner?.country === 'Nepal' || verifyData?.data?.currency === 'NPR' || verifyData?.offline
+  const isMaster =
+    partnerData?.rank === 'master' ||
+    partnerData?.partner_type === 'master' ||
+    partnerData?.is_master_partner === 'yes' ||
+    step1FormValues?.is_master_partner === 'yes' ||
+    partner?.rank === 'master' ||
+    partner?.partner_type === 'master'
+  const nepalAmountNum = verifyData?.data?.amount ? Number(verifyData.data.amount) : (isMaster ? 31640 : 18080)
+  const nepalFeeFormatted = nepalAmountNum.toLocaleString('en-IN')
 
   return (
     <div className="text-center space-y-5">
-      {/* Success icon */}
+      {/* Pending Approval icon */}
       <div className="flex justify-center">
         <div className="w-16 h-16 rounded-full bg-gradient-to-br from-aim-gold/20 to-aim-purple/20 border-2 border-aim-gold/40 flex items-center justify-center shadow-xl shadow-aim-gold/10">
           <svg className="w-8 h-8 text-aim-gold" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
         </div>
       </div>
 
       <div>
-        <h2 className="text-xl font-black text-white mb-1.5">Registration Application Complete! 🎉</h2>
+        <h2 className="text-xl font-black text-white mb-1.5">Application Submitted — Approval Pending</h2>
         <p className="text-aim-copy-muted text-xs leading-relaxed max-w-md mx-auto">
           {isNepal ? (
             <span>
-              Your signed agreement and registration details have been submitted. Account is now <span className="text-aim-gold font-bold">awaiting admin cash verification &amp; activation</span>.
+              Your signed agreement and registration details have been submitted. Your application is <span className="text-aim-gold font-bold">pending admin approval</span> and will be activated once the admin verifies your cash payment and approves your account.
             </span>
           ) : (
             <span>
-              Your registration and online payment are complete. Your account is now <span className="text-aim-gold font-bold">pending admin activation</span>.
+              Your registration and online payment have been submitted. Your application is <span className="text-aim-gold font-bold">pending admin approval</span> and will be activated once approved by the admin.
             </span>
           )}
         </p>
@@ -47,9 +56,9 @@ const RegistrationSuccess = ({ partnerData, verifyData, step1FormValues }) => {
             { label: 'Name', value: partner?.partner_name || partner?.name || partnerData?.partner_name || step1FormValues?.partner_name || '—' },
             { label: 'Email', value: partner?.email || partnerData?.email || step1FormValues?.email || '—' },
             { label: 'Organization', value: partner?.organization_name || partner?.organization || partnerData?.organization_name || step1FormValues?.organization_name || '—' },
-            { label: 'Registration Fee', value: isNepal ? 'NPR 18,080 (incl. 13% VAT)' : '₹5,900 (incl. 18% GST)' },
+            { label: 'Registration Fee', value: isNepal ? `NPR ${nepalFeeFormatted} (incl. 13% VAT)` : '₹5,900 (incl. 18% GST)' },
             { label: 'Payment Method', value: isNepal ? '💵 Offline Cash (Pay to Admin)' : '💳 Razorpay Online' },
-            { label: 'Account Status', value: isNepal ? '⏳ Cash Verification Pending' : '⏳ Pending Admin Activation' },
+            { label: 'Account Status', value: isNepal ? '⏳ Approval Pending (Cash Verification)' : '⏳ Approval Pending' },
           ].map(({ label, value }) => (
             <div key={label} className="flex items-center justify-between py-0.5">
               <span className="text-aim-copy-muted text-xs">{label}</span>
@@ -62,7 +71,7 @@ const RegistrationSuccess = ({ partnerData, verifyData, step1FormValues }) => {
           <div className="mt-3 p-3 rounded-xl border border-aim-gold/30 bg-aim-gold/5 space-y-1">
             <p className="text-[11px] font-bold text-aim-gold">📌 What happens next for Nepal Partners?</p>
             <p className="text-[10px] text-aim-copy-muted leading-relaxed">
-              Please pay the <strong className="text-white">NPR 18,080</strong> registration fee in cash to your designated AIM Digitalise Relationship Manager or Admin. Once received, the Super Admin will approve and activate your account. You can then sign in directly with your Partner ID.
+              Please pay the <strong className="text-white">NPR {nepalFeeFormatted}</strong> registration fee in cash to your designated AIM Digitalise Relationship Manager or Admin. Once received, the Super Admin will approve and activate your account. You can then sign in directly with your Partner ID.
             </p>
           </div>
         )}

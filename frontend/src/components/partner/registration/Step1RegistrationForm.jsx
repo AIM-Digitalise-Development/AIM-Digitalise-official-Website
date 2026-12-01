@@ -304,9 +304,9 @@ const Step1RegistrationForm = ({ onSuccess, initialValues, initialFiles, partner
         </div>
       </div>
 
-      {/* Master Partner Selection (Mandatory Radio Field) */}
+      {/* Partner Type Selection (Mandatory Radio Field) */}
       <div className="p-3 rounded-xl border border-white/10 bg-aim-navy-light/40 space-y-1.5">
-        <FieldGroup label="Master Partner" required>
+        <FieldGroup label="Partner Type" required>
           <div className="flex items-center gap-6 mt-1">
             <label className="flex items-center gap-2 cursor-pointer text-xs text-white group">
               <input
@@ -319,7 +319,7 @@ const Step1RegistrationForm = ({ onSuccess, initialValues, initialFiles, partner
                 className="w-4 h-4 text-aim-gold accent-aim-gold cursor-pointer"
               />
               <span className={`font-bold transition-colors ${form.is_master_partner === 'yes' ? 'text-aim-gold' : 'text-slate-300 group-hover:text-white'}`}>
-                Yes (Master Partner {isNepal ? '— NPR 28,000' : ''})
+                Master Partner
               </span>
             </label>
             <label className="flex items-center gap-2 cursor-pointer text-xs text-white group">
@@ -333,7 +333,7 @@ const Step1RegistrationForm = ({ onSuccess, initialValues, initialFiles, partner
                 className="w-4 h-4 text-aim-gold accent-aim-gold cursor-pointer"
               />
               <span className={`font-semibold transition-colors ${form.is_master_partner === 'no' ? 'text-aim-gold' : 'text-slate-300 group-hover:text-white'}`}>
-                No (Associate Partner — Standard)
+                Associate Partner
               </span>
             </label>
           </div>
