@@ -501,7 +501,7 @@ const AdminSaasClients = () => {
   const filteredClients = clients.filter(c => {
     const matchesProduct = productFilter === 'All' || c.product_category === productFilter
     const itemStatus = c.status || (c.is_active ? 'Active' : 'Inactive');
-    const matchesStatus = statusFilter === 'All' || 
+    const matchesStatus = statusFilter === 'All' ||
       itemStatus.toLowerCase() === statusFilter.toLowerCase();
 
     const q = clientSearch.trim().toLowerCase()
@@ -1345,7 +1345,7 @@ const AdminSaasClients = () => {
       {showIntakeModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fade-in overflow-y-auto">
           <div className="bg-white rounded-3xl p-6 md:p-8 max-w-4xl w-full shadow-2xl border border-slate-100 my-8 max-h-[90vh] overflow-y-auto">
-            
+
             {/* Header */}
             <div className="flex items-center justify-between pb-4 mb-5 border-b border-slate-100">
               <div className="flex items-center gap-3">
@@ -1455,7 +1455,7 @@ const AdminSaasClients = () => {
             ) : (
               /* Intake Form */
               <form onSubmit={handleSubmitIntake} className="space-y-6">
-                
+
                 {/* 1. School & Client Profile */}
                 <div>
                   <h4 className="text-xs font-black text-slate-500 uppercase tracking-widest mb-3 flex items-center gap-1.5">
@@ -1880,8 +1880,8 @@ const AdminSaasClients = () => {
                 key={tab.id}
                 onClick={() => setActivePageTab(tab.id)}
                 className={`px-5 py-2.5 rounded-t-xl text-xs font-bold transition-all cursor-pointer border-t-2 flex items-center gap-1.5 ${activePageTab === tab.id
-                    ? 'bg-white border-[#ef4444] text-[#ef4444] -mb-[13px] z-10'
-                    : 'bg-slate-50 hover:bg-slate-100 text-slate-400 border-transparent'
+                  ? 'bg-white border-[#ef4444] text-[#ef4444] -mb-[13px] z-10'
+                  : 'bg-slate-50 hover:bg-slate-100 text-slate-400 border-transparent'
                   }`}
               >
                 <span>{tab.label}</span>
@@ -2029,26 +2029,26 @@ const AdminSaasClients = () => {
                       <tbody className="divide-y divide-slate-100 text-slate-700">
                         {filteredClients.map(c => (
                           <tr key={c.id} className="hover:bg-slate-50/50">
-                           
-                            <td className="px-5 py-4 whitespace-nowrap">
-  {/* ID Section */}
-  {c.id ? (
-    <div className="font-mono font-bold text-blue-600 text-[11px]">
-      {c.client_id}
-    </div>
-  ) : (
-    <div className="text-slate-300 font-bold">—</div>
-  )}
 
-  {/* Date Section */}
-  {c.activated_at || c.valid_until ? (
-    <div className="font-mono font-semibold text-slate-500 text-[10px] whitespace-nowrap mt-0.5">
-      {formatDate(c.activated_at || c.delivery_date)}
-    </div>
-  ) : (
-    <div className="text-slate-300 font-bold">—</div>
-  )}
-</td>
+                            <td className="px-5 py-4 whitespace-nowrap">
+                              {/* ID Section */}
+                              {c.id ? (
+                                <div className="font-mono font-bold text-blue-600 text-[11px]">
+                                  {c.client_id}
+                                </div>
+                              ) : (
+                                <div className="text-slate-300 font-bold">—</div>
+                              )}
+
+                              {/* Date Section */}
+                              {c.activated_at || c.valid_until ? (
+                                <div className="font-mono font-semibold text-slate-500 text-[10px] whitespace-nowrap mt-0.5">
+                                  {formatDate(c.activated_at || c.delivery_date)}
+                                </div>
+                              ) : (
+                                <div className="text-slate-300 font-bold">—</div>
+                              )}
+                            </td>
 
                             <td className="px-5 py-4">
                               <p className="font-bold text-slate-800 text-sm">{c.company_name || '—'}</p>
@@ -2118,7 +2118,7 @@ const AdminSaasClients = () => {
                                     className="px-2 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 hover:border-indigo-500 hover:bg-indigo-100 text-indigo-700 transition-all font-bold cursor-pointer text-[10px] disabled:opacity-50 whitespace-nowrap"
                                     title={`Provision folder & import empty db.sql into u681343650_${c.school_short_name}`}
                                   >
-                                    {importingDbClientId === c.id ? '⏳ Importing...' : '🗄️ Import DB'}
+                                    {/* {importingDbClientId === c.id ? '⏳ Importing...' : '🗄️ Import DB'} */}
                                   </button>
                                 )}
                               </div>
@@ -2869,41 +2869,37 @@ const AdminSaasClients = () => {
                 <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shrink-0 flex-wrap">
                   <button
                     onClick={() => setDueStatusFilter('all')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      dueStatusFilter === 'all'
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${dueStatusFilter === 'all'
                         ? 'bg-blue-600 text-white shadow-sm'
                         : 'text-slate-500 hover:bg-slate-50'
-                    }`}
+                      }`}
                   >
                     All Dues ({duePaymentsClients.length})
                   </button>
                   <button
                     onClick={() => setDueStatusFilter('first_sub')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      dueStatusFilter === 'first_sub'
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${dueStatusFilter === 'first_sub'
                         ? 'bg-rose-600 text-white shadow-sm'
                         : 'text-slate-500 hover:bg-slate-50'
-                    }`}
+                      }`}
                   >
                     1st Sub Unpaid ({duePaymentsClients.filter(c => c.due_reasons?.some(r => r.key === 'first_subscription_unpaid')).length})
                   </button>
                   <button
                     onClick={() => setDueStatusFilter('renewal')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      dueStatusFilter === 'renewal'
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${dueStatusFilter === 'renewal'
                         ? 'bg-amber-600 text-white shadow-sm'
                         : 'text-slate-500 hover:bg-slate-50'
-                    }`}
+                      }`}
                   >
                     Renewals Due ({duePaymentsClients.filter(c => c.due_reasons?.some(r => r.key === 'subscription_renewal_due')).length})
                   </button>
                   <button
                     onClick={() => setDueStatusFilter('addons')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      dueStatusFilter === 'addons'
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${dueStatusFilter === 'addons'
                         ? 'bg-purple-600 text-white shadow-sm'
                         : 'text-slate-500 hover:bg-slate-50'
-                    }`}
+                      }`}
                   >
                     Addons &amp; Extra ({duePaymentsClients.filter(c => c.due_reasons?.some(r => r.key === 'extra_students' || r.key?.includes('addon'))).length})
                   </button>
@@ -2992,11 +2988,10 @@ const AdminSaasClients = () => {
                               <div className="font-bold text-slate-800">{c.product_name || 'Standard Plan'}</div>
                               <div className="flex items-center gap-1.5 flex-wrap mt-1">
                                 <span
-                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase border tracking-tight ${
-                                    (c.due_days_count || 0) > 0 || c.is_expired
+                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase border tracking-tight ${(c.due_days_count || 0) > 0 || c.is_expired
                                       ? 'bg-rose-50 text-rose-700 border-rose-200'
                                       : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  }`}
+                                    }`}
                                 >
                                   {(c.due_days_count || 0) > 0 || c.is_expired ? '🔴' : '🟢'}{' '}
                                   {(c.due_days_count || 0) > 0 ? `${c.due_days_count} days overdue` : (c.age_formatted || 'Active')}
@@ -3008,11 +3003,10 @@ const AdminSaasClients = () => {
                             <td className="px-6 py-4 text-center">
                               <div className="flex flex-col items-center gap-1.5 min-w-[140px]">
                                 <span
-                                  className={`inline-flex items-center justify-center px-4 py-1.5 rounded-full font-black text-xs uppercase tracking-wider border shadow-sm ${
-                                    c.due_stamp === 'DUE'
+                                  className={`inline-flex items-center justify-center px-4 py-1.5 rounded-full font-black text-xs uppercase tracking-wider border shadow-sm ${c.due_stamp === 'DUE'
                                       ? 'bg-rose-50 text-rose-700 border-rose-300'
                                       : 'bg-emerald-50 text-emerald-700 border-emerald-300'
-                                  }`}
+                                    }`}
                                 >
                                   {c.due_stamp === 'DUE' ? '⚠️ DUE' : '✅ PAID'}
                                 </span>
@@ -3037,9 +3031,8 @@ const AdminSaasClients = () => {
                             {/* 4. Total Due Amount */}
                             <td className="px-6 py-4 text-right whitespace-nowrap">
                               <div
-                                className={`font-mono font-black text-base ${
-                                  c.total_due_amount > 0 ? 'text-rose-600' : 'text-emerald-600'
-                                }`}
+                                className={`font-mono font-black text-base ${c.total_due_amount > 0 ? 'text-rose-600' : 'text-emerald-600'
+                                  }`}
                               >
                                 {c.total_due_amount_formatted}
                               </div>
@@ -3178,9 +3171,8 @@ const AdminSaasClients = () => {
                     <span className="text-slate-300">•</span>
                     <span className="text-[10px] text-slate-500 font-medium">Connected Person: <strong className="text-slate-700">{selectedClientDetails.client_name}</strong></span>
                     <span className="text-slate-300">•</span>
-                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black border uppercase whitespace-nowrap ${
-                      getStatusBadgeClass(selectedClientDetails.status || (selectedClientDetails.is_active ? 'Active' : 'Inactive'))
-                    }`}>
+                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black border uppercase whitespace-nowrap ${getStatusBadgeClass(selectedClientDetails.status || (selectedClientDetails.is_active ? 'Active' : 'Inactive'))
+                      }`}>
                       {selectedClientDetails.status || (selectedClientDetails.is_active ? 'Active' : 'Inactive')}
                     </span>
                   </div>
@@ -3193,442 +3185,440 @@ const AdminSaasClients = () => {
                 </button>
               </div>
 
-                  {/* Dossier Tabs */}
-                  <div className="grid grid-cols-2 gap-2 bg-slate-50 border-b border-slate-200 px-6 py-3 z-10 shrink-0">
-                    {[
-                      { id: 'profile', label: 'Company Profile', icon: '🏢' },
-                      { id: 'school', label: 'Organization Metrics', icon: '🏫' },
-                      { id: 'product', label: 'Product & Logistics', icon: '📦' },
-                      { id: 'ledger', label: 'Payments Ledger', icon: '💳' },
-                    ].map((t) => (
-                      <button
-                        key={t.id}
-                        onClick={() => {
-                          setDossierTab(t.id)
-                          if (t.id === 'school') fetchLiveStudentCount(selectedClientDetails.id)
-                        }}
-                        className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer border ${
-                          dossierTab === t.id
-                            ? 'bg-[#1e3e6b] text-white border-[#1e3e6b] shadow-sm'
-                            : 'bg-white hover:bg-slate-50 text-slate-500 border-slate-200'
-                        }`}
-                      >
-                        <span>{t.icon}</span>
-                        <span>{t.label}</span>
-                      </button>
-                    ))}
-                  </div>
+              {/* Dossier Tabs */}
+              <div className="grid grid-cols-2 gap-2 bg-slate-50 border-b border-slate-200 px-6 py-3 z-10 shrink-0">
+                {[
+                  { id: 'profile', label: 'Company Profile', icon: '🏢' },
+                  { id: 'school', label: 'Organization Metrics', icon: '🏫' },
+                  { id: 'product', label: 'Product & Logistics', icon: '📦' },
+                  { id: 'ledger', label: 'Payments Ledger', icon: '💳' },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => {
+                      setDossierTab(t.id)
+                      if (t.id === 'school') fetchLiveStudentCount(selectedClientDetails.id)
+                    }}
+                    className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer border ${dossierTab === t.id
+                        ? 'bg-[#1e3e6b] text-white border-[#1e3e6b] shadow-sm'
+                        : 'bg-white hover:bg-slate-50 text-slate-500 border-slate-200'
+                      }`}
+                  >
+                    <span>{t.icon}</span>
+                    <span>{t.label}</span>
+                  </button>
+                ))}
+              </div>
 
-                  {/* Scrollable body */}
-                  <div className="flex-1 overflow-y-auto px-6 py-6 bg-white">
-                    <AnimatePresence mode="wait">
-                      {dossierTab === 'profile' && (
-                        <motion.div
-                          key="profile"
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -10 }}
-                          transition={{ duration: 0.15 }}
-                          className="space-y-6"
-                        >
-                          {/* Profile Section */}
+              {/* Scrollable body */}
+              <div className="flex-1 overflow-y-auto px-6 py-6 bg-white">
+                <AnimatePresence mode="wait">
+                  {dossierTab === 'profile' && (
+                    <motion.div
+                      key="profile"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -10 }}
+                      transition={{ duration: 0.15 }}
+                      className="space-y-6"
+                    >
+                      {/* Profile Section */}
+                      <div>
+                        <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-3.5 block font-sans">Client / Company Profile</h4>
+                        <div className="grid grid-cols-2 gap-y-4 gap-x-6 text-[11px]">
                           <div>
-                            <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-3.5 block font-sans">Client / Company Profile</h4>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Email Address</span>
+                            <p className="text-slate-800 font-medium mt-1 select-text">{selectedClientDetails.email}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Phone Number</span>
+                            <p className="text-slate-800 font-medium mt-1 select-text">{selectedClientDetails.contact_number || selectedClientDetails.phone || '—'}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Client / Company Name</span>
+                            <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.company_name || '—'}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Connected Person</span>
+                            <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.client_name || '—'}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">GSTIN</span>
+                            <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.gstin || '—'}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Portal Password</span>
+                            <p className="text-slate-800 font-medium mt-1 font-mono">{selectedClientDetails.default_password || '—'}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Registration Date</span>
+                            <p className="text-slate-800 font-medium mt-1">{formatDate(selectedClientDetails.created_at)}</p>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Associated Partner Section */}
+                      {selectedClientDetails.partner && (
+                        <>
+                          <div className="border-t border-slate-100" />
+                          <div>
+                            <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-3.5 block font-sans">Associated Marketing Partner</h4>
                             <div className="grid grid-cols-2 gap-y-4 gap-x-6 text-[11px]">
+                              <div>
+                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Partner ID</span>
+                                <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.partner.partner_id}</p>
+                              </div>
+                              <div>
+                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Partner Name</span>
+                                <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.partner.name}</p>
+                              </div>
                               <div>
                                 <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Email Address</span>
-                                <p className="text-slate-800 font-medium mt-1 select-text">{selectedClientDetails.email}</p>
+                                <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.partner.email}</p>
                               </div>
                               <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Phone Number</span>
-                                <p className="text-slate-800 font-medium mt-1 select-text">{selectedClientDetails.contact_number || selectedClientDetails.phone || '—'}</p>
-                              </div>
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Client / Company Name</span>
-                                <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.company_name || '—'}</p>
-                              </div>
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Connected Person</span>
-                                <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.client_name || '—'}</p>
-                              </div>
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">GSTIN</span>
-                                <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.gstin || '—'}</p>
-                              </div>
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Portal Password</span>
-                                <p className="text-slate-800 font-medium mt-1 font-mono">{selectedClientDetails.default_password || '—'}</p>
-                              </div>
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Registration Date</span>
-                                <p className="text-slate-800 font-medium mt-1">{formatDate(selectedClientDetails.created_at)}</p>
+                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Contact Number</span>
+                                <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.partner.contact}</p>
                               </div>
                             </div>
                           </div>
-
-                          {/* Associated Partner Section */}
-                          {selectedClientDetails.partner && (
-                            <>
-                              <div className="border-t border-slate-100" />
-                              <div>
-                                <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-3.5 block font-sans">Associated Marketing Partner</h4>
-                                <div className="grid grid-cols-2 gap-y-4 gap-x-6 text-[11px]">
-                                  <div>
-                                    <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Partner ID</span>
-                                    <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.partner.partner_id}</p>
-                                  </div>
-                                  <div>
-                                    <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Partner Name</span>
-                                    <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.partner.name}</p>
-                                  </div>
-                                  <div>
-                                    <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Email Address</span>
-                                    <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.partner.email}</p>
-                                  </div>
-                                  <div>
-                                    <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Contact Number</span>
-                                    <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.partner.contact}</p>
-                                  </div>
-                                </div>
-                              </div>
-                            </>
-                          )}
-                        </motion.div>
+                        </>
                       )}
+                    </motion.div>
+                  )}
 
-                      {dossierTab === 'school' && (
-                        <motion.div
-                          key="school"
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -10 }}
-                          transition={{ duration: 0.15 }}
-                          className="space-y-6"
-                        >
-                          {/* School Registry Section */}
+                  {dossierTab === 'school' && (
+                    <motion.div
+                      key="school"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -10 }}
+                      transition={{ duration: 0.15 }}
+                      className="space-y-6"
+                    >
+                      {/* School Registry Section */}
+                      <div>
+                        <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-3.5 block font-sans">Organization Metrics</h4>
+                        <div className="grid grid-cols-2 gap-y-4 gap-x-6 text-[11px]">
                           <div>
-                            <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-3.5 block font-sans">Organization Metrics</h4>
-                            <div className="grid grid-cols-2 gap-y-4 gap-x-6 text-[11px]">
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">School Link</span>
-                                <p className="text-slate-800 font-medium mt-1">
-                                  {selectedClientDetails.software_link || selectedClientDetails.school_link ? (
-                                    <a
-                                      href={(selectedClientDetails.software_link || selectedClientDetails.school_link).startsWith('http') 
-                                        ? (selectedClientDetails.software_link || selectedClientDetails.school_link) 
-                                        : `https://${selectedClientDetails.software_link || selectedClientDetails.school_link}`}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="text-blue-600 hover:text-blue-800 hover:underline font-bold transition-all inline-flex items-center gap-1"
-                                    >
-                                      {selectedClientDetails.software_link || selectedClientDetails.school_link}
-                                    </a>
-                                  ) : selectedClientDetails.school_short_name ? (
-                                    <a
-                                      href={`https://nexgn.in/institute-pro/${selectedClientDetails.school_short_name.toLowerCase().replace(/\s+/g, '')}`}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="text-blue-600 hover:text-blue-800 hover:underline font-bold transition-all inline-flex items-center gap-1"
-                                    >
-                                      {`https://nexgn.in/institute-pro/${selectedClientDetails.school_short_name.toLowerCase().replace(/\s+/g, '')}`}
-                                    </a>
-                                  ) : (
-                                    <span className="text-slate-400 italic">—</span>
-                                  )}
-                                </p>
-                              </div>
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Database Name</span>
-                                <p className="text-slate-800 font-mono font-bold mt-1 text-xs">
-                                  {selectedClientDetails.database_name || selectedClientDetails.db_name || (selectedClientDetails.school_short_name ? `aim_${selectedClientDetails.school_short_name.toLowerCase().replace(/\s+/g, '')}` : '—')}
-                                </p>
-                              </div>
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">User ID</span>
-                                <p className="text-slate-800 font-medium mt-1 select-text">
-                                  {selectedClientDetails.external_admin_email || 'N/A'}
-                                </p>
-                              </div>
-                              {isSaasClient(selectedClientDetails) && (
-                                <div>
-                                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Academic Session</span>
-                                  <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.school_session || '—'}</p>
-                                </div>
-                              )}
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">
-                                  {isSaasClient(selectedClientDetails) ? 'Total Students (Live)' : 'Total Employ (Live)'}
-                                </span>
-                                <div className="flex items-center gap-2 mt-1">
-                                   {fetchingStudentCount ? (
-                                     <span className="text-slate-400 text-[10px] animate-pulse">⏳ Fetching...</span>
-                                   ) : (
-                                     <span className="text-emerald-700 font-black text-sm">
-                                       {liveStudentCount ?? selectedClientDetails.live_upload_student_count ?? 0}
-                                     </span>
-                                   )}
-                                   <button
-                                     onClick={() => fetchLiveStudentCount(selectedClientDetails.id)}
-                                     title="Refresh live count"
-                                     className="text-[9px] px-1.5 py-0.5 rounded border border-slate-200 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-600 text-slate-400 font-bold cursor-pointer transition-all"
-                                   >↺</button>
-                                </div>
-                              </div>
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Total Teachers (Live)</span>
-                                <p className="text-slate-800 font-bold text-sm mt-1">
-                                  <span className="text-blue-700 font-black">
-                                    {selectedClientDetails.live_teacher_count ?? 0}
-                                  </span>
-                                </p>
-                              </div>
-                              <div className="col-span-2">
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Client Address</span>
-                                <p className="text-slate-800 font-medium mt-1 leading-relaxed">
-                                  {selectedClientDetails.address
-                                    ? `${selectedClientDetails.address}, ${selectedClientDetails.district || ''}, ${selectedClientDetails.state || ''} - ${selectedClientDetails.pin_code || ''}`
-                                    : '—'}
-                                </p>
-                              </div>
-                            </div>
-                          </div>
-                        </motion.div>
-                      )}
-
-                      {dossierTab === 'product' && (
-                        <motion.div
-                          key="product"
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -10 }}
-                          transition={{ duration: 0.15 }}
-                          className="space-y-6"
-                        >
-                          {/* Product Pricing & Logistics Section */}
-                          <div>
-                            <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-3.5 block font-sans">Product & Logistics Information</h4>
-                            <div className="grid grid-cols-2 gap-y-4 gap-x-6 text-[11px]">
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Product Category</span>
-                                <p className="text-blue-600 font-bold mt-1 uppercase">{selectedClientDetails.product_category}</p>
-                              </div>
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Product Name</span>
-                                <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.product_name}</p>
-                              </div>
-                              <div>
-                                 <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Registration Date</span>
-                                <p className="text-slate-800 font-medium mt-1">{formatDate(selectedClientDetails.created_at)}</p>
-                                
-                              </div>
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Setup Processing Fee</span>
-                                <p className="text-slate-800 font-medium mt-1">{formatCurrency(selectedClientDetails.processing_fee)}</p>
-                                
-                              </div>
-                              
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Next Payment Date</span>
-                                <p className="text-slate-800 font-medium mt-1">{formatDate(selectedClientDetails.next_payment_date)}</p>
-                              </div>
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Delivery Date</span>
-                                <p className="text-slate-800 font-medium mt-1">{formatDate(selectedClientDetails.delivery_date)}</p>
-                                
-                              </div>
-                              <div>
-                                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Delivery Offset Days</span>
-                                <div className="flex items-center gap-1.5 mt-1 font-sans">
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    defaultValue={selectedClientDetails.delivery_after != null ? selectedClientDetails.delivery_after : 0}
-                                    onBlur={(e) => {
-                                      const val = parseInt(e.target.value, 10)
-                                      if (!isNaN(val) && val !== selectedClientDetails.delivery_after) {
-                                        handleUpdateDeliveryDays(selectedClientDetails.id, val)
-                                      }
-                                    }}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') {
-                                        const val = parseInt(e.target.value, 10)
-                                        if (!isNaN(val) && val !== selectedClientDetails.delivery_after) {
-                                          handleUpdateDeliveryDays(selectedClientDetails.id, val)
-                                          e.target.blur()
-                                        }
-                                      }
-                                    }}
-                                    className="w-14 px-1.5 py-0.5 bg-slate-50 border border-slate-200 text-slate-800 text-center font-bold rounded text-xs focus:outline-none focus:border-blue-500"
-                                  />
-                                  <span className="text-slate-400 text-[10px]">days</span>
-                                </div>
-                              </div>
-
-                              {selectedClientDetails.latest_payment ? (
-                                <div className="col-span-2 mt-2 p-3 bg-slate-50 border border-slate-100 rounded-xl">
-                                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans mb-2">Latest Subscription Payment</span>
-                                  <div className="grid grid-cols-2 gap-y-2 gap-x-4 text-[10px] text-slate-700">
-                                    <div>
-                                      <span className="text-slate-450 font-medium">Invoice ID:</span> <strong className="text-slate-800 font-mono">{selectedClientDetails.latest_payment.invoice_id || '—'}</strong>
-                                    </div>
-                                    <div>
-                                      <span className="text-slate-450 font-medium">Payment ID:</span> <strong className="text-slate-800 font-mono">{selectedClientDetails.latest_payment.payment_id || '—'}</strong>
-                                    </div>
-                                    <div>
-                                      <span className="text-slate-450 font-medium">Billing Cycle:</span> <strong className="text-slate-800 uppercase">{selectedClientDetails.latest_payment.cycle || '—'}</strong>
-                                    </div>
-                                    <div>
-                                      <span className="text-slate-450 font-medium">Amount:</span> <strong className="text-emerald-700">{formatCurrency(selectedClientDetails.latest_payment.amount)}</strong>
-                                    </div>
-                                    <div>
-                                      <span className="text-slate-450 font-medium">Status:</span> <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-emerald-50 text-emerald-700 border border-emerald-250 uppercase">{selectedClientDetails.latest_payment.payment_status || 'paid'}</span>
-                                    </div>
-                                    <div>
-                                      <span className="text-slate-450 font-medium">Payment Date:</span> <strong className="text-slate-800">{selectedClientDetails.latest_payment.payment_date ? formatDate(selectedClientDetails.latest_payment.payment_date) : '—'}</strong>
-                                    </div>
-                                    <div className="col-span-2">
-                                      <span className="text-slate-455 font-medium">Paid Period:</span> <strong className="text-slate-850 font-mono">{formatDate(selectedClientDetails.latest_payment.period_start)} to {formatDate(selectedClientDetails.latest_payment.period_end)}</strong>
-                                    </div>
-                                    <div className="col-span-2">
-                                      <span className="text-slate-450 font-medium">Student Count at Billing:</span> <strong className="text-slate-800">{selectedClientDetails.latest_payment.student_count || '—'}</strong>
-                                    </div>
-                                  </div>
-                                </div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">School Link</span>
+                            <p className="text-slate-800 font-medium mt-1">
+                              {selectedClientDetails.software_link || selectedClientDetails.school_link ? (
+                                <a
+                                  href={(selectedClientDetails.software_link || selectedClientDetails.school_link).startsWith('http')
+                                    ? (selectedClientDetails.software_link || selectedClientDetails.school_link)
+                                    : `https://${selectedClientDetails.software_link || selectedClientDetails.school_link}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-blue-600 hover:text-blue-800 hover:underline font-bold transition-all inline-flex items-center gap-1"
+                                >
+                                  {selectedClientDetails.software_link || selectedClientDetails.school_link}
+                                </a>
+                              ) : selectedClientDetails.school_short_name ? (
+                                <a
+                                  href={`https://nexgn.in/institute-pro/${selectedClientDetails.school_short_name.toLowerCase().replace(/\s+/g, '')}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-blue-600 hover:text-blue-800 hover:underline font-bold transition-all inline-flex items-center gap-1"
+                                >
+                                  {`https://nexgn.in/institute-pro/${selectedClientDetails.school_short_name.toLowerCase().replace(/\s+/g, '')}`}
+                                </a>
                               ) : (
-                                <div className="col-span-2 mt-2 p-3 bg-slate-50 border border-slate-100 rounded-xl text-center">
-                                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans mb-1">Latest Subscription Payment</span>
-                                  <p className="text-slate-550 font-semibold italic text-slate-400 text-[10px]">No payments yet</p>
-                                </div>
+                                <span className="text-slate-400 italic">—</span>
                               )}
+                            </p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Database Name</span>
+                            <p className="text-slate-800 font-mono font-bold mt-1 text-xs">
+                              {selectedClientDetails.database_name || selectedClientDetails.db_name || (selectedClientDetails.school_short_name ? `aim_${selectedClientDetails.school_short_name.toLowerCase().replace(/\s+/g, '')}` : '—')}
+                            </p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">User ID</span>
+                            <p className="text-slate-800 font-medium mt-1 select-text">
+                              {selectedClientDetails.external_admin_email || 'N/A'}
+                            </p>
+                          </div>
+                          {isSaasClient(selectedClientDetails) && (
+                            <div>
+                              <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Academic Session</span>
+                              <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.school_session || '—'}</p>
+                            </div>
+                          )}
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">
+                              {isSaasClient(selectedClientDetails) ? 'Total Students (Live)' : 'Total Employ (Live)'}
+                            </span>
+                            <div className="flex items-center gap-2 mt-1">
+                              {fetchingStudentCount ? (
+                                <span className="text-slate-400 text-[10px] animate-pulse">⏳ Fetching...</span>
+                              ) : (
+                                <span className="text-emerald-700 font-black text-sm">
+                                  {liveStudentCount ?? selectedClientDetails.live_upload_student_count ?? 0}
+                                </span>
+                              )}
+                              <button
+                                onClick={() => fetchLiveStudentCount(selectedClientDetails.id)}
+                                title="Refresh live count"
+                                className="text-[9px] px-1.5 py-0.5 rounded border border-slate-200 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-600 text-slate-400 font-bold cursor-pointer transition-all"
+                              >↺</button>
+                            </div>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Total Teachers (Live)</span>
+                            <p className="text-slate-800 font-bold text-sm mt-1">
+                              <span className="text-blue-700 font-black">
+                                {selectedClientDetails.live_teacher_count ?? 0}
+                              </span>
+                            </p>
+                          </div>
+                          <div className="col-span-2">
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Client Address</span>
+                            <p className="text-slate-800 font-medium mt-1 leading-relaxed">
+                              {selectedClientDetails.address
+                                ? `${selectedClientDetails.address}, ${selectedClientDetails.district || ''}, ${selectedClientDetails.state || ''} - ${selectedClientDetails.pin_code || ''}`
+                                : '—'}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+
+                  {dossierTab === 'product' && (
+                    <motion.div
+                      key="product"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -10 }}
+                      transition={{ duration: 0.15 }}
+                      className="space-y-6"
+                    >
+                      {/* Product Pricing & Logistics Section */}
+                      <div>
+                        <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-3.5 block font-sans">Product & Logistics Information</h4>
+                        <div className="grid grid-cols-2 gap-y-4 gap-x-6 text-[11px]">
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Product Category</span>
+                            <p className="text-blue-600 font-bold mt-1 uppercase">{selectedClientDetails.product_category}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Product Name</span>
+                            <p className="text-slate-800 font-medium mt-1">{selectedClientDetails.product_name}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Registration Date</span>
+                            <p className="text-slate-800 font-medium mt-1">{formatDate(selectedClientDetails.created_at)}</p>
+
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Setup Processing Fee</span>
+                            <p className="text-slate-800 font-medium mt-1">{formatCurrency(selectedClientDetails.processing_fee)}</p>
+
+                          </div>
+
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Next Payment Date</span>
+                            <p className="text-slate-800 font-medium mt-1">{formatDate(selectedClientDetails.next_payment_date)}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Delivery Date</span>
+                            <p className="text-slate-800 font-medium mt-1">{formatDate(selectedClientDetails.delivery_date)}</p>
+
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Delivery Offset Days</span>
+                            <div className="flex items-center gap-1.5 mt-1 font-sans">
+                              <input
+                                type="number"
+                                min="0"
+                                defaultValue={selectedClientDetails.delivery_after != null ? selectedClientDetails.delivery_after : 0}
+                                onBlur={(e) => {
+                                  const val = parseInt(e.target.value, 10)
+                                  if (!isNaN(val) && val !== selectedClientDetails.delivery_after) {
+                                    handleUpdateDeliveryDays(selectedClientDetails.id, val)
+                                  }
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    const val = parseInt(e.target.value, 10)
+                                    if (!isNaN(val) && val !== selectedClientDetails.delivery_after) {
+                                      handleUpdateDeliveryDays(selectedClientDetails.id, val)
+                                      e.target.blur()
+                                    }
+                                  }
+                                }}
+                                className="w-14 px-1.5 py-0.5 bg-slate-50 border border-slate-200 text-slate-800 text-center font-bold rounded text-xs focus:outline-none focus:border-blue-500"
+                              />
+                              <span className="text-slate-400 text-[10px]">days</span>
                             </div>
                           </div>
 
-                          <div className="border-t border-slate-100" />
+                          {selectedClientDetails.latest_payment ? (
+                            <div className="col-span-2 mt-2 p-3 bg-slate-50 border border-slate-100 rounded-xl">
+                              <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans mb-2">Latest Subscription Payment</span>
+                              <div className="grid grid-cols-2 gap-y-2 gap-x-4 text-[10px] text-slate-700">
+                                <div>
+                                  <span className="text-slate-450 font-medium">Invoice ID:</span> <strong className="text-slate-800 font-mono">{selectedClientDetails.latest_payment.invoice_id || '—'}</strong>
+                                </div>
+                                <div>
+                                  <span className="text-slate-450 font-medium">Payment ID:</span> <strong className="text-slate-800 font-mono">{selectedClientDetails.latest_payment.payment_id || '—'}</strong>
+                                </div>
+                                <div>
+                                  <span className="text-slate-450 font-medium">Billing Cycle:</span> <strong className="text-slate-800 uppercase">{selectedClientDetails.latest_payment.cycle || '—'}</strong>
+                                </div>
+                                <div>
+                                  <span className="text-slate-450 font-medium">Amount:</span> <strong className="text-emerald-700">{formatCurrency(selectedClientDetails.latest_payment.amount)}</strong>
+                                </div>
+                                <div>
+                                  <span className="text-slate-450 font-medium">Status:</span> <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-emerald-50 text-emerald-700 border border-emerald-250 uppercase">{selectedClientDetails.latest_payment.payment_status || 'paid'}</span>
+                                </div>
+                                <div>
+                                  <span className="text-slate-450 font-medium">Payment Date:</span> <strong className="text-slate-800">{selectedClientDetails.latest_payment.payment_date ? formatDate(selectedClientDetails.latest_payment.payment_date) : '—'}</strong>
+                                </div>
+                                <div className="col-span-2">
+                                  <span className="text-slate-455 font-medium">Paid Period:</span> <strong className="text-slate-850 font-mono">{formatDate(selectedClientDetails.latest_payment.period_start)} to {formatDate(selectedClientDetails.latest_payment.period_end)}</strong>
+                                </div>
+                                <div className="col-span-2">
+                                  <span className="text-slate-450 font-medium">Student Count at Billing:</span> <strong className="text-slate-800">{selectedClientDetails.latest_payment.student_count || '—'}</strong>
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="col-span-2 mt-2 p-3 bg-slate-50 border border-slate-100 rounded-xl text-center">
+                              <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans mb-1">Latest Subscription Payment</span>
+                              <p className="text-slate-550 font-semibold italic text-slate-400 text-[10px]">No payments yet</p>
+                            </div>
+                          )}
+                        </div>
+                      </div>
 
-                          {/* Customizations Section */}
-                          <div>
-                            <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-3.5 block font-sans">Customizations & Upgrades</h4>
-                            {selectedClientDetails.customizations && selectedClientDetails.customizations.length > 0 ? (
-                              <div className="space-y-3 font-sans">
-                                {selectedClientDetails.customizations.map((cust, idx) => (
-                                  <div key={idx} className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-[10px]">
-                                    <div className="flex justify-between items-center border-b border-slate-100 pb-1.5">
-                                      <span className="font-bold text-slate-700">{cust.customization_text}</span>
-                                      <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-bold border border-amber-200 uppercase text-[9px]">{cust.status}</span>
-                                    </div>
-                                    {cust.admin_notes && <p className="text-slate-500 italic">Notes: {cust.admin_notes}</p>}
-                                    <div className="flex justify-between items-center text-slate-500">
-                                      <span>Quote Cost: <strong className="text-slate-700">{cust.amount ? formatCurrency(cust.amount) : 'Not Quoted'}</strong></span>
-                                      <span>Submitted: {new Date(cust.submitted_at).toLocaleDateString('en-IN')}</span>
-                                    </div>
+                      <div className="border-t border-slate-100" />
+
+                      {/* Customizations Section */}
+                      <div>
+                        <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-3.5 block font-sans">Customizations & Upgrades</h4>
+                        {selectedClientDetails.customizations && selectedClientDetails.customizations.length > 0 ? (
+                          <div className="space-y-3 font-sans">
+                            {selectedClientDetails.customizations.map((cust, idx) => (
+                              <div key={idx} className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-[10px]">
+                                <div className="flex justify-between items-center border-b border-slate-100 pb-1.5">
+                                  <span className="font-bold text-slate-700">{cust.customization_text}</span>
+                                  <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-bold border border-amber-200 uppercase text-[9px]">{cust.status}</span>
+                                </div>
+                                {cust.admin_notes && <p className="text-slate-500 italic">Notes: {cust.admin_notes}</p>}
+                                <div className="flex justify-between items-center text-slate-500">
+                                  <span>Quote Cost: <strong className="text-slate-700">{cust.amount ? formatCurrency(cust.amount) : 'Not Quoted'}</strong></span>
+                                  <span>Submitted: {new Date(cust.submitted_at).toLocaleDateString('en-IN')}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-slate-400 italic text-[11px] font-sans">No customization requests recorded.</p>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+
+                  {dossierTab === 'ledger' && (
+                    <motion.div
+                      key="ledger"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -10 }}
+                      transition={{ duration: 0.15 }}
+                      className="space-y-6"
+                    >
+                      {/* Subscription Payment ledger history */}
+                      <div>
+                        <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-3.5 block font-sans">Subscription Payments & Receipts Ledger</h4>
+                        {selectedClientDetails.payments && selectedClientDetails.payments.length > 0 ? (
+                          <div className="space-y-3 font-sans">
+                            {selectedClientDetails.payments.map((p, index) => {
+                              const start = p.period_covered?.start_date_formatted || (p.period_start ? formatDate(p.period_start) : '—')
+                              const end = p.period_covered?.end_date_formatted || (p.period_end ? formatDate(p.period_end) : '—')
+                              const formattedTotal = p.amount_formatted || formatCurrency(p.amount)
+                              const formattedGst = p.gst_amount_formatted || formatCurrency(p.gst_amount)
+                              const formattedSubtotal = p.amount_before_gst_formatted || formatCurrency(p.amount_before_gst || p.amount)
+
+                              return (
+                                <div key={index} className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-[10px]">
+                                  <div className="flex justify-between items-center border-b border-slate-100 pb-1.5">
+                                    <span className="font-bold text-slate-500">Payment ID: <span className="font-mono text-blue-600">{p.payment_id || p.razorpay_payment_id}</span></span>
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-black border border-emerald-200 uppercase text-[9px]">{p.payment_status || p.status || 'Paid'}</span>
                                   </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <p className="text-slate-400 italic text-[11px] font-sans">No customization requests recorded.</p>
-                            )}
-                          </div>
-                        </motion.div>
-                      )}
-
-                      {dossierTab === 'ledger' && (
-                        <motion.div
-                          key="ledger"
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -10 }}
-                          transition={{ duration: 0.15 }}
-                          className="space-y-6"
-                        >
-                          {/* Subscription Payment ledger history */}
-                          <div>
-                            <h4 className="text-[10px] font-black text-blue-600 uppercase tracking-widest mb-3.5 block font-sans">Subscription Payments & Receipts Ledger</h4>
-                            {selectedClientDetails.payments && selectedClientDetails.payments.length > 0 ? (
-                              <div className="space-y-3 font-sans">
-                                {selectedClientDetails.payments.map((p, index) => {
-                                  const start = p.period_covered?.start_date_formatted || (p.period_start ? formatDate(p.period_start) : '—')
-                                  const end = p.period_covered?.end_date_formatted || (p.period_end ? formatDate(p.period_end) : '—')
-                                  const formattedTotal = p.amount_formatted || formatCurrency(p.amount)
-                                  const formattedGst = p.gst_amount_formatted || formatCurrency(p.gst_amount)
-                                  const formattedSubtotal = p.amount_before_gst_formatted || formatCurrency(p.amount_before_gst || p.amount)
-
-                                  return (
-                                    <div key={index} className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-[10px]">
-                                      <div className="flex justify-between items-center border-b border-slate-100 pb-1.5">
-                                        <span className="font-bold text-slate-500">Payment ID: <span className="font-mono text-blue-600">{p.payment_id || p.razorpay_payment_id}</span></span>
-                                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-black border border-emerald-200 uppercase text-[9px]">{p.payment_status || p.status || 'Paid'}</span>
-                                      </div>
-                                      <div className="grid grid-cols-2 gap-y-2 gap-x-1 text-slate-600">
-                                        <p><strong className="text-slate-700">Cycle:</strong> <span className="capitalize">{p.cycle_label || p.cycle}</span> ({p.months_paid || p.cycle_months || '—'} mo)</p>
-                                        <p><strong className="text-slate-700">Period:</strong> {start} → {end}</p>
-                                        <p className="col-span-2"><strong className="text-slate-700">Breakdown:</strong> {formattedSubtotal} + GST ({p.gst_percentage || 18}%): {formattedGst}</p>
-                                        <p className="text-emerald-700 font-bold col-span-2"><strong>Total Paid:</strong> {formattedTotal}</p>
-                                      </div>
-                                      <div className="flex justify-between items-center pt-1.5 border-t border-dashed border-slate-200">
-                                        <span className="text-slate-400">Date: {p.payment_date_formatted || formatDate(p.payment_date || p.created_at)}</span>
-                                        <button
-                                          onClick={() => handleDownloadInvoice(p, selectedClientDetails)}
-                                          className="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 rounded font-bold cursor-pointer text-[9px] transition-all"
-                                        >
-                                          📥 Receipt
-                                        </button>
-                                      </div>
-                                    </div>
-                                  )
-                                })}
-                              </div>
-                            ) : (
-                              <p className="text-slate-400 italic text-[11px] font-sans">No payments logged yet.</p>
-                            )}
-                          </div>
-
-                          <div className="border-t border-slate-100" />
-
-                          {/* Add-on Services Payment History */}
-                          <div>
-                            <h4 className="text-[10px] font-black text-violet-600 uppercase tracking-widest mb-3.5 block font-sans">Add-on Services Payment History</h4>
-                            {selectedClientDetails.addon_payments && selectedClientDetails.addon_payments.length > 0 ? (
-                              <div className="space-y-3 font-sans">
-                                {selectedClientDetails.addon_payments.map((p, idx) => (
-                                  <div key={idx} className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-[10px]">
-                                    <div className="flex justify-between items-center border-b border-slate-100 pb-1.5">
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 font-black border border-violet-200 uppercase text-[9px]">{p.addon_type}</span>
-                                        {p.recipient_type && (
-                                          <span className={`px-1.5 py-0.5 rounded text-[8px] font-bold ${
-                                            p.recipient_type === 'teacher' ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                          }`}>{p.recipient_type === 'teacher' ? '👨‍🏫 Staff' : '👥 Students'}</span>
-                                        )}
-                                      </div>
-                                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-black border border-emerald-200 uppercase text-[9px]">{p.payment_status || 'Paid'}</span>
-                                    </div>
-                                    <div className="grid grid-cols-2 gap-y-2 gap-x-1 text-slate-600">
-                                      <p><strong className="text-slate-700">Count:</strong> {p.recipient_type === 'teacher' ? (p.teacher_count || '—') : (p.student_count || '—')}</p>
-                                      <p><strong className="text-slate-700">Period:</strong> {p.start_date_formatted || '—'} → {p.end_date_formatted || '—'}</p>
-                                      <p><strong className="text-slate-700">Subtotal:</strong> {p.subtotal_formatted || '—'}</p>
-                                      <p><strong className="text-slate-700">GST:</strong> +{p.gst_amount_formatted || '—'}</p>
-                                      <p className="text-emerald-700 font-bold col-span-2"><strong>Total Paid:</strong> {p.amount_formatted || formatCurrency(p.amount)}</p>
-                                    </div>
-                                    <div className="pt-1.5 border-t border-dashed border-slate-200 text-slate-400 flex justify-between items-center">
-                                      <span>Date: {p.payment_date_formatted || '—'} · ID: <span className="font-mono text-blue-600">{p.payment_id || '—'}</span></span>
-                                      <button
-                                        onClick={() => openExactInvoice({ ...p, isAddon: true }, selectedClientDetails)}
-                                        className="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 rounded font-bold cursor-pointer text-[9px] transition-all"
-                                      >
-                                        📥 Receipt
-                                      </button>
-                                    </div>
+                                  <div className="grid grid-cols-2 gap-y-2 gap-x-1 text-slate-600">
+                                    <p><strong className="text-slate-700">Cycle:</strong> <span className="capitalize">{p.cycle_label || p.cycle}</span> ({p.months_paid || p.cycle_months || '—'} mo)</p>
+                                    <p><strong className="text-slate-700">Period:</strong> {start} → {end}</p>
+                                    <p className="col-span-2"><strong className="text-slate-700">Breakdown:</strong> {formattedSubtotal} + GST ({p.gst_percentage || 18}%): {formattedGst}</p>
+                                    <p className="text-emerald-700 font-bold col-span-2"><strong>Total Paid:</strong> {formattedTotal}</p>
                                   </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <p className="text-slate-400 italic text-[11px] font-sans">No add-on service payments recorded.</p>
-                            )}
+                                  <div className="flex justify-between items-center pt-1.5 border-t border-dashed border-slate-200">
+                                    <span className="text-slate-400">Date: {p.payment_date_formatted || formatDate(p.payment_date || p.created_at)}</span>
+                                    <button
+                                      onClick={() => handleDownloadInvoice(p, selectedClientDetails)}
+                                      className="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 rounded font-bold cursor-pointer text-[9px] transition-all"
+                                    >
+                                      📥 Receipt
+                                    </button>
+                                  </div>
+                                </div>
+                              )
+                            })}
                           </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
+                        ) : (
+                          <p className="text-slate-400 italic text-[11px] font-sans">No payments logged yet.</p>
+                        )}
+                      </div>
+
+                      <div className="border-t border-slate-100" />
+
+                      {/* Add-on Services Payment History */}
+                      <div>
+                        <h4 className="text-[10px] font-black text-violet-600 uppercase tracking-widest mb-3.5 block font-sans">Add-on Services Payment History</h4>
+                        {selectedClientDetails.addon_payments && selectedClientDetails.addon_payments.length > 0 ? (
+                          <div className="space-y-3 font-sans">
+                            {selectedClientDetails.addon_payments.map((p, idx) => (
+                              <div key={idx} className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-[10px]">
+                                <div className="flex justify-between items-center border-b border-slate-100 pb-1.5">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 font-black border border-violet-200 uppercase text-[9px]">{p.addon_type}</span>
+                                    {p.recipient_type && (
+                                      <span className={`px-1.5 py-0.5 rounded text-[8px] font-bold ${p.recipient_type === 'teacher' ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                        }`}>{p.recipient_type === 'teacher' ? '👨‍🏫 Staff' : '👥 Students'}</span>
+                                    )}
+                                  </div>
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-black border border-emerald-200 uppercase text-[9px]">{p.payment_status || 'Paid'}</span>
+                                </div>
+                                <div className="grid grid-cols-2 gap-y-2 gap-x-1 text-slate-600">
+                                  <p><strong className="text-slate-700">Count:</strong> {p.recipient_type === 'teacher' ? (p.teacher_count || '—') : (p.student_count || '—')}</p>
+                                  <p><strong className="text-slate-700">Period:</strong> {p.start_date_formatted || '—'} → {p.end_date_formatted || '—'}</p>
+                                  <p><strong className="text-slate-700">Subtotal:</strong> {p.subtotal_formatted || '—'}</p>
+                                  <p><strong className="text-slate-700">GST:</strong> +{p.gst_amount_formatted || '—'}</p>
+                                  <p className="text-emerald-700 font-bold col-span-2"><strong>Total Paid:</strong> {p.amount_formatted || formatCurrency(p.amount)}</p>
+                                </div>
+                                <div className="pt-1.5 border-t border-dashed border-slate-200 text-slate-400 flex justify-between items-center">
+                                  <span>Date: {p.payment_date_formatted || '—'} · ID: <span className="font-mono text-blue-600">{p.payment_id || '—'}</span></span>
+                                  <button
+                                    onClick={() => openExactInvoice({ ...p, isAddon: true }, selectedClientDetails)}
+                                    className="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 rounded font-bold cursor-pointer text-[9px] transition-all"
+                                  >
+                                    📥 Receipt
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-slate-400 italic text-[11px] font-sans">No add-on service payments recorded.</p>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
 
               {/* Footer */}
               <div className="px-6 py-4 flex items-center justify-between bg-slate-50 border-t border-slate-200 gap-3">
@@ -3729,11 +3719,10 @@ const AdminSaasClients = () => {
                     </span>
                     <span className="text-slate-300">•</span>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[9px] font-black border uppercase whitespace-nowrap ${
-                        selectedDueClientModal.due_stamp === 'DUE'
+                      className={`px-2 py-0.5 rounded-full text-[9px] font-black border uppercase whitespace-nowrap ${selectedDueClientModal.due_stamp === 'DUE'
                           ? 'bg-rose-50 text-rose-700 border-rose-200'
                           : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      }`}
+                        }`}
                     >
                       {selectedDueClientModal.due_stamp === 'DUE' ? '⚠️ DUE' : '✅ PAID'}
                     </span>
@@ -3751,11 +3740,10 @@ const AdminSaasClients = () => {
               <div className="flex-1 overflow-y-auto px-6 py-6 space-y-6 bg-white">
                 {/* Account Dues Status Banner */}
                 <div
-                  className={`p-4 rounded-2xl flex items-center justify-between border ${
-                    selectedDueClientModal.due_stamp === 'DUE'
+                  className={`p-4 rounded-2xl flex items-center justify-between border ${selectedDueClientModal.due_stamp === 'DUE'
                       ? 'bg-rose-50/80 border-rose-200'
                       : 'bg-emerald-50/80 border-emerald-200'
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center gap-2.5">
                     <span className="text-2xl">
@@ -3766,9 +3754,8 @@ const AdminSaasClients = () => {
                         Account Balance Status
                       </span>
                       <span
-                        className={`font-black text-sm ${
-                          selectedDueClientModal.due_stamp === 'DUE' ? 'text-rose-700' : 'text-emerald-700'
-                        }`}
+                        className={`font-black text-sm ${selectedDueClientModal.due_stamp === 'DUE' ? 'text-rose-700' : 'text-emerald-700'
+                          }`}
                       >
                         {selectedDueClientModal.due_stamp === 'DUE' ? 'DUE PENDING' : 'ALL DUES CLEAR'}
                       </span>
@@ -3779,9 +3766,8 @@ const AdminSaasClients = () => {
                       Total Outstanding Balance
                     </span>
                     <span
-                      className={`font-mono font-black text-xl ${
-                        selectedDueClientModal.total_due_amount > 0 ? 'text-rose-600' : 'text-emerald-600'
-                      }`}
+                      className={`font-mono font-black text-xl ${selectedDueClientModal.total_due_amount > 0 ? 'text-rose-600' : 'text-emerald-600'
+                        }`}
                     >
                       {selectedDueClientModal.total_due_amount_formatted}
                     </span>
@@ -3871,9 +3857,8 @@ const AdminSaasClients = () => {
                     <div>
                       <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Overdue Duration</span>
                       <p
-                        className={`font-black mt-0.5 ${
-                          (selectedDueClientModal.due_days_count || 0) > 0 ? 'text-rose-600' : 'text-emerald-600'
-                        }`}
+                        className={`font-black mt-0.5 ${(selectedDueClientModal.due_days_count || 0) > 0 ? 'text-rose-600' : 'text-emerald-600'
+                          }`}
                       >
                         {(selectedDueClientModal.due_days_count || 0) > 0
                           ? `⏱️ ${selectedDueClientModal.due_days_count} days overdue`
@@ -3883,9 +3868,8 @@ const AdminSaasClients = () => {
                     <div>
                       <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Validity / Period End</span>
                       <p
-                        className={`font-black mt-0.5 ${
-                          selectedDueClientModal.is_expired ? 'text-rose-600' : 'text-emerald-600'
-                        }`}
+                        className={`font-black mt-0.5 ${selectedDueClientModal.is_expired ? 'text-rose-600' : 'text-emerald-600'
+                          }`}
                       >
                         {selectedDueClientModal.age_formatted || 'Active'}
                         {selectedDueClientModal.period_end && (
@@ -3920,9 +3904,8 @@ const AdminSaasClients = () => {
                     <div>
                       <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Subscription Due</span>
                       <p
-                        className={`font-mono font-black mt-0.5 ${
-                          selectedDueClientModal.subscription_due?.is_due ? 'text-rose-600' : 'text-emerald-600'
-                        }`}
+                        className={`font-mono font-black mt-0.5 ${selectedDueClientModal.subscription_due?.is_due ? 'text-rose-600' : 'text-emerald-600'
+                          }`}
                       >
                         {selectedDueClientModal.subscription_due?.amount_formatted || '₹ 0.00'}
                       </p>
@@ -3952,11 +3935,10 @@ const AdminSaasClients = () => {
                     <div>
                       <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Unpaid Extra Students</span>
                       <p
-                        className={`font-mono font-black mt-0.5 ${
-                          (selectedDueClientModal.extra_students_due?.extra_student_count || 0) > 0
+                        className={`font-mono font-black mt-0.5 ${(selectedDueClientModal.extra_students_due?.extra_student_count || 0) > 0
                             ? 'text-amber-600'
                             : 'text-slate-600'
-                        }`}
+                          }`}
                       >
                         +{(selectedDueClientModal.extra_students_due?.extra_student_count || 0)} students
                       </p>
@@ -3964,9 +3946,8 @@ const AdminSaasClients = () => {
                     <div>
                       <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block font-sans">Extra Students Amount Due</span>
                       <p
-                        className={`font-mono font-black mt-0.5 ${
-                          selectedDueClientModal.extra_students_due?.is_due ? 'text-rose-600' : 'text-emerald-600'
-                        }`}
+                        className={`font-mono font-black mt-0.5 ${selectedDueClientModal.extra_students_due?.is_due ? 'text-rose-600' : 'text-emerald-600'
+                          }`}
                       >
                         {selectedDueClientModal.extra_students_due?.amount_formatted || '₹ 0.00'}
                       </p>
@@ -4148,7 +4129,7 @@ const AdminSaasClients = () => {
 
               {/* Modal Body Form */}
               <form onSubmit={handleRecordOfflinePaymentSubmit} className="p-5 sm:p-6 overflow-y-auto space-y-5 text-xs flex-1">
-                
+
                 {/* 1. Dues to Clear (Checkboxes) */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
