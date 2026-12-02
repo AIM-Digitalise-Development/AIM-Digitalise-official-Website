@@ -7,6 +7,8 @@ import Card from '../../components/ui/Card'
 import { purchaseApi } from '../../api'
 import { ROUTES } from '../../constants/routes'
 import nexgnLogo from '../../assets/images/nexgnlogo.png'
+import { useShortNameAvailability } from '../../hooks/useShortNameAvailability'
+import ShortNameStatus from '../../components/common/ShortNameStatus'
 
 // Complete detailed plan information for all 16 plans
 const subscriptionPlans = [
@@ -249,6 +251,7 @@ const MonthlySubscription = () => {
   const [partners, setPartners] = useState([])
   const [paymentStep, setPaymentStep] = useState('idle') // idle | form | processing | success
   const [checkoutData, setCheckoutData] = useState(emptyCheckout())
+  const shortNameStatus = useShortNameAvailability(checkoutData.school_short_name)
   const [apiError, setApiError] = useState('')
   const [successData, setSuccessData] = useState(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -1019,6 +1022,7 @@ const MonthlySubscription = () => {
                                           placeholder="e.g. bbs_saptagram"
                                           className="input-brand text-xs py-1.5 px-3 bg-aim-navy-light border-white/10 text-white focus:border-aim-gold"
                                         />
+                                        <ShortNameStatus status={shortNameStatus.status} message={shortNameStatus.message} />
                                       </div>
                                       <div className="space-y-1">
                                         <label className="text-[9px] font-bold text-aim-copy-muted uppercase tracking-widest block">
@@ -1284,7 +1288,7 @@ const MonthlySubscription = () => {
                           <div className="pt-4 border-t border-white/10">
                             <Button
                               type="submit"
-                              disabled={isSubmitting}
+                              disabled={isSubmitting || shortNameStatus.status === 'taken' || shortNameStatus.status === 'invalid'}
                               variant="primary"
                               className="w-full font-black py-3.5 rounded-xl shadow-lg flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 text-sm uppercase tracking-wider"
                             >

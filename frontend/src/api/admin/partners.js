@@ -257,6 +257,14 @@ export const rejectAdminClientOrderTemp = (id) =>
 export const intakeAdminOfflineClient = (data) =>
   adminFetch('POST', '/admin/clients/offline-intake', data)
 
+// POST /api/admin/institute-pro/sync-demo-zip
+export const syncInstituteProDemoZip = () =>
+  adminFetch('POST', '/admin/institute-pro/sync-demo-zip')
+
+// POST /api/admin/clients/{id}/import-db
+export const importClientSchoolDb = (id) =>
+  adminFetch('POST', `/admin/clients/${id}/import-db`)
+
 
 
 

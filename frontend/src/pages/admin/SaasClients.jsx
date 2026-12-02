@@ -17,9 +17,13 @@ import {
   approveAdminClientOrderTemp,
   rejectAdminClientOrderTemp,
   intakeAdminOfflineClient,
+  syncInstituteProDemoZip,
+  importClientSchoolDb,
 } from '../../api/admin/partners'
 import { isSaasClient } from '../../utils/subscription'
 import { getInvoiceLogoHtml } from '../../utils/invoiceLogo'
+import { useShortNameAvailability } from '../../hooks/useShortNameAvailability'
+import ShortNameStatus from '../../components/common/ShortNameStatus'
 
 const countryFlags = {
   IN: '🇮🇳',
@@ -71,6 +75,32 @@ const AdminSaasClients = () => {
   const [liveStudentCount, setLiveStudentCount] = useState(null)
 
   const [fetchingStudentCount, setFetchingStudentCount] = useState(false)
+  const [syncingDemoZip, setSyncingDemoZip] = useState(false)
+  const [importingDbClientId, setImportingDbClientId] = useState(null)
+
+  const handleSyncDemoZip = async () => {
+    setSyncingDemoZip(true)
+    try {
+      const res = await syncInstituteProDemoZip()
+      flashSuccess(res.data?.message || 'demo.zip synced successfully.')
+    } catch (err) {
+      flashError(err?.response?.data?.message || err.message || 'Failed to sync demo.zip')
+    } finally {
+      setSyncingDemoZip(false)
+    }
+  }
+
+  const handleImportClientDb = async (client) => {
+    setImportingDbClientId(client.id)
+    try {
+      const res = await importClientSchoolDb(client.id)
+      flashSuccess(res.data?.message || `Database imported for ${client.school_short_name}`)
+    } catch (err) {
+      flashError(err?.response?.data?.message || err.message || 'Failed to import DB')
+    } finally {
+      setImportingDbClientId(null)
+    }
+  }
 
   // ── Exact Invoice Modal & Generator (verbatim match with Client Portal Products.jsx) ──
   const [exactInvoiceModal, setExactInvoiceModal] = useState({ show: false, data: null })
@@ -799,6 +829,7 @@ const AdminSaasClients = () => {
   }
 
   const [intakeForm, setIntakeForm] = useState(initialIntakeState)
+  const intakeShortNameStatus = useShortNameAvailability(intakeForm.school_short_name)
 
   const handleCountryChangeInIntake = (code) => {
     if (code === 'NP') {
@@ -1490,6 +1521,7 @@ const AdminSaasClients = () => {
                         onChange={e => setIntakeForm({ ...intakeForm, school_short_name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '') })}
                         className={`${inputCls} font-mono`}
                       />
+                      <ShortNameStatus status={intakeShortNameStatus.status} message={intakeShortNameStatus.message} lightBg />
                     </div>
 
                     <div className="space-y-1">
@@ -1799,6 +1831,16 @@ const AdminSaasClients = () => {
           <div className="flex items-center gap-2 justify-end flex-wrap">
             <button
               type="button"
+              onClick={handleSyncDemoZip}
+              disabled={syncingDemoZip}
+              className="px-4 py-2 border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold shadow-sm transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              title="Rebuild demo.zip from the Institute Pro demo/ folder"
+            >
+              <span>{syncingDemoZip ? '⏳' : '🔄'}</span>
+              <span>{syncingDemoZip ? 'Syncing Zip...' : 'Sync Demo Zip'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 setIntakeForm(initialIntakeState)
                 setIntakeSuccessResult(null)
@@ -2069,6 +2111,16 @@ const AdminSaasClients = () => {
                                 >
                                   🚚 Delivery
                                 </button>
+                                {Number(c.product_id) === 15 && c.school_short_name && (
+                                  <button
+                                    onClick={() => handleImportClientDb(c)}
+                                    disabled={importingDbClientId === c.id}
+                                    className="px-2 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 hover:border-indigo-500 hover:bg-indigo-100 text-indigo-700 transition-all font-bold cursor-pointer text-[10px] disabled:opacity-50 whitespace-nowrap"
+                                    title={`Provision folder & import empty db.sql into u681343650_${c.school_short_name}`}
+                                  >
+                                    {importingDbClientId === c.id ? '⏳ Importing...' : '🗄️ Import DB'}
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
