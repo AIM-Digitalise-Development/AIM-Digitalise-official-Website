@@ -2111,16 +2111,16 @@ const AdminSaasClients = () => {
                                 >
                                   🚚 Delivery
                                 </button>
-                                {Number(c.product_id) === 15 && c.school_short_name && (
+                                {/* {Number(c.product_id) === 15 && c.school_short_name && (
                                   <button
                                     onClick={() => handleImportClientDb(c)}
                                     disabled={importingDbClientId === c.id}
                                     className="px-2 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 hover:border-indigo-500 hover:bg-indigo-100 text-indigo-700 transition-all font-bold cursor-pointer text-[10px] disabled:opacity-50 whitespace-nowrap"
                                     title={`Provision folder & import empty db.sql into u681343650_${c.school_short_name}`}
                                   >
-                                    {/* {importingDbClientId === c.id ? '⏳ Importing...' : '🗄️ Import DB'} */}
+                                    {importingDbClientId === c.id ? '⏳ Importing...' : '🗄️ Import DB'}
                                   </button>
-                                )}
+                                )} */}
                               </div>
                             </td>
                           </tr>
