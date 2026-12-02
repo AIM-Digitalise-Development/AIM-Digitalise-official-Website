@@ -2111,7 +2111,7 @@ const AdminSaasClients = () => {
                                 >
                                   🚚 Delivery
                                 </button>
-                                {/* {Number(c.product_id) === 15 && c.school_short_name && (
+                                {Number(c.product_id) === 15 && c.school_short_name && (
                                   <button
                                     onClick={() => handleImportClientDb(c)}
                                     disabled={importingDbClientId === c.id}
@@ -2120,7 +2120,7 @@ const AdminSaasClients = () => {
                                   >
                                     {importingDbClientId === c.id ? '⏳ Importing...' : '🗄️ Import DB'}
                                   </button>
-                                )} */}
+                                )}
                               </div>
                             </td>
                           </tr>
