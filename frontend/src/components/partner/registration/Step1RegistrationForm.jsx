@@ -128,6 +128,13 @@ const Step1RegistrationForm = ({ onSuccess, initialValues, initialFiles, partner
   const isNepal = form.country === 'Nepal' || detectedCountry === 'NP'
   const isMaster = form.is_master_partner === 'yes'
 
+  const filteredRmOptions = rmOptions.filter((option) => {
+    if (option.type === 'admin') return true
+    const rank = (option.rank || '').toLowerCase()
+    if (isMaster) return rank === 'premium'
+    return rank === 'premium' || rank === 'master'
+  })
+
   const handleChange = (e) => {
     const { name, value } = e.target
     if (name === 'rm_selection') {
@@ -137,6 +144,18 @@ const Step1RegistrationForm = ({ onSuccess, initialValues, initialFiles, partner
         const [type, id] = value.split('-')
         setForm((p) => ({ ...p, rm_type: type, rm_id: id }))
       }
+    } else if (name === 'is_master_partner') {
+      setForm((p) => {
+        const next = { ...p, is_master_partner: value }
+        if (value === 'yes' && p.rm_type === 'partner' && p.rm_id) {
+          const selected = rmOptions.find((o) => o.type === 'partner' && String(o.id) === String(p.rm_id))
+          if (selected && (selected.rank || '').toLowerCase() !== 'premium') {
+            next.rm_type = ''
+            next.rm_id = ''
+          }
+        }
+        return next
+      })
     } else if (name === 'country') {
       const newCode = value === 'Nepal' ? 'NP' : 'IN'
       setForm((p) => ({ ...p, country: value, state: '' }))
@@ -362,19 +381,21 @@ const Step1RegistrationForm = ({ onSuccess, initialValues, initialFiles, partner
             <option value="" className="bg-aim-navy text-aim-copy-muted">
               {loadingRmOptions ? 'Loading RM options...' : 'Select RM *'}
             </option>
-            {rmOptions.map((option) => (
+            {filteredRmOptions.map((option) => (
               <option key={`${option.type}-${option.id}`} value={`${option.type}-${option.id}`} className="bg-aim-navy text-white">
                 {option.type === 'admin' ? '👑 ' : '🤝 '}
                 {option.name} {option.partner_id ? `(${option.partner_id})` : ''}
               </option>
             ))}
           </select>
-          {rmOptions.length === 0 && !loadingRmOptions && (
-            <p className="text-aim-gold text-[10px] mt-1 font-bold">No Super Admins or Master/Premium partners available.</p>
+          {filteredRmOptions.length === 0 && !loadingRmOptions && (
+            <p className="text-aim-gold text-[10px] mt-1 font-bold">
+              {isMaster ? 'No Super Admins or Premium partners available.' : 'No Super Admins or Master/Premium partners available.'}
+            </p>
           )}
-          {rmOptions.length > 0 && (
+          {filteredRmOptions.length > 0 && (
             <p className="text-slate-400 text-[8px] mt-0.5 font-bold">
-              👑 Super Admin | 🤝 Master/Premium Partner
+              {isMaster ? '👑 Super Admin | 🤝 Premium Partner' : '👑 Super Admin | 🤝 Master/Premium Partner'}
             </p>
           )}
         </FieldGroup>
