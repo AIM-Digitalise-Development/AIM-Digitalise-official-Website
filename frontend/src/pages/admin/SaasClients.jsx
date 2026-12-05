@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { Helmet } from 'react-helmet-async'
 import { motion, AnimatePresence } from 'framer-motion'
+import * as XLSX from 'xlsx'
 import {
   getAdminClients,
   updateClientDelivery,
@@ -1075,6 +1076,157 @@ const AdminSaasClients = () => {
     } finally {
       setLoadingDuePayments(false)
     }
+  }
+
+  const getFilteredDuePaymentsClients = () => {
+    const q = dueSearchQuery.toLowerCase().trim()
+    return duePaymentsClients
+      .filter(c => {
+        const matchesSearch = !q ||
+          (c.client_name || '').toLowerCase().includes(q) ||
+          (c.client_id || '').toString().toLowerCase().includes(q) ||
+          (c.school_name || '').toLowerCase().includes(q) ||
+          (c.company_name || '').toLowerCase().includes(q) ||
+          (c.email || '').toLowerCase().includes(q) ||
+          (c.state || '').toLowerCase().includes(q)
+
+        const matchesFilter = dueStatusFilter === 'all' ||
+          (dueStatusFilter === 'due' && c.due_stamp === 'DUE') ||
+          (dueStatusFilter === 'paid' && c.due_stamp === 'PAID') ||
+          (dueStatusFilter === 'first_sub' && c.due_reasons?.some(r => r.key === 'first_subscription_unpaid')) ||
+          (dueStatusFilter === 'renewal' && c.due_reasons?.some(r => r.key === 'subscription_renewal_due')) ||
+          (dueStatusFilter === 'addons' && c.due_reasons?.some(r => r.key === 'extra_students' || r.key?.includes('addon') || r.key === 'customization'))
+
+        return matchesSearch && matchesFilter
+      })
+      .sort((a, b) => (Number(b.due_days_count) || 0) - (Number(a.due_days_count) || 0))
+  }
+
+  const handleExportDuePaymentsExcel = () => {
+    const rows = getFilteredDuePaymentsClients()
+    if (!rows.length) {
+      flashError('No due payment records to export.')
+      return
+    }
+
+    const listData = rows.map((c, idx) => ({
+      'S.No.': idx + 1,
+      'Client ID': c.client_id || '',
+      'Company / School Name': c.company_name || c.school_name || c.client_name || '',
+      'School Name': c.school_name || '',
+      'Contact Person': c.client_name || '',
+      'Phone Number': c.contact_number || '',
+      'Email': c.email || '',
+      'Country': c.country_code || 'IN',
+      'District': c.district || '',
+      'State': c.state || '',
+      'Product / Plan': c.product_name || 'Standard Plan',
+      'Delivery Status': c.delivery_status_label || (c.delivery_date ? formatDate(c.delivery_date) : 'Pending Delivery'),
+      'Validity / Status': c.age_formatted || 'Active',
+      'Period End Date': c.period_end ? formatDate(c.period_end) : '',
+      'Overdue Days': Number(c.due_days_count || 0),
+      'Due Stamp': c.due_stamp || '',
+      'Due Reasons': (c.due_reasons || []).map(r => r.label || r).join('; '),
+      'Last Payment Amount (INR)': c.last_subscription_payment?.has_sub_payment ? Number(c.last_subscription_payment.amount || 0) : 0,
+      'Last Payment Date': c.last_subscription_payment?.payment_date || 'N/A',
+      'Billing Cycle': c.subscription_due?.next_cycle
+        ? `${c.subscription_due.next_cycle} (Due)`
+        : (c.last_subscription_payment?.cycle || 'Annual'),
+      'Subscription Due (INR)': Number(c.subscription_due?.amount || 0),
+      'Carryover Days': Number(c.subscription_due?.carryover_days || 0),
+      'Live Students': Number(c.extra_students_due?.live_student_count || 0),
+      'Paid Students Limit': Number(c.extra_students_due?.paid_student_count || 0),
+      'Unpaid Extra Students': Number(c.extra_students_due?.extra_student_count || 0),
+      'Extra Students Due (INR)': Number(c.extra_students_due?.amount || 0),
+      'Cart Addons Count': Number(c.addons_cart_due?.item_count || 0),
+      'Cart Addons Due (INR)': Number(c.addons_cart_due?.amount || 0),
+      'Cart Addons Details': (c.addons_cart_due?.items || [])
+        .map(item => `${item.addon_type} (${item.recipient_type || 'All'}): ₹${parseFloat(item.amount || 0).toFixed(2)}`)
+        .join(' | '),
+      'Customization Requests Count': Number(c.customization_due?.item_count || 0),
+      'Customization Due (INR)': Number(c.customization_due?.amount || 0),
+      'Customization Details': (c.customization_due?.items || [])
+        .map(item => `${item.text} [${item.status || 'Pending'}]: ₹${parseFloat(item.total_amount_with_gst || 0).toFixed(2)}`)
+        .join(' | '),
+      'Total Due Amount (INR)': Number(c.total_due_amount || 0),
+    }))
+
+    const itemBreakdownData = []
+    rows.forEach((c) => {
+      const clientLabel = c.company_name || c.school_name || c.client_name || ''
+      ;(c.addons_cart_due?.items || []).forEach((item) => {
+        itemBreakdownData.push({
+          'Client ID': c.client_id || '',
+          'Company / School Name': clientLabel,
+          'Contact Person': c.client_name || '',
+          'Category': 'Cart Addon',
+          'Item / Scope': item.addon_type || '',
+          'Recipient / Status': item.recipient_type || 'All',
+          'Base / Subtotal (INR)': Number(item.subtotal || 0),
+          'GST (INR)': Number(item.gst_amount || 0),
+          'Total Amount (INR)': Number(item.amount || 0),
+        })
+      })
+      ;(c.customization_due?.items || []).forEach((item) => {
+        const base = Number(item.base_amount || 0)
+        const total = Number(item.total_amount_with_gst || 0)
+        itemBreakdownData.push({
+          'Client ID': c.client_id || '',
+          'Company / School Name': clientLabel,
+          'Contact Person': c.client_name || '',
+          'Category': 'Customization',
+          'Item / Scope': item.text || '',
+          'Recipient / Status': item.status || 'Pending',
+          'Base / Subtotal (INR)': base,
+          'GST (INR)': Math.max(0, Math.round((total - base) * 100) / 100),
+          'Total Amount (INR)': total,
+        })
+      })
+    })
+
+    const summaryData = [
+      { Metric: 'Exported At', Value: new Date().toLocaleString() },
+      { Metric: 'Active Filter', Value: dueStatusFilter },
+      { Metric: 'Search Query', Value: dueSearchQuery || 'None' },
+      { Metric: 'Exported Clients Count', Value: rows.length },
+      { Metric: 'Total SaaS Clients', Value: duePaymentsSummary?.total_clients ?? duePaymentsClients.length },
+      { Metric: 'Clients With Dues', Value: duePaymentsSummary?.due_clients_count ?? rows.filter(r => r.due_stamp === 'DUE').length },
+      { Metric: 'Fully Paid Clients', Value: duePaymentsSummary?.paid_clients_count ?? rows.filter(r => r.due_stamp === 'PAID').length },
+      { Metric: 'Total Dues Amount (INR)', Value: Number(duePaymentsSummary?.total_dues_amount ?? rows.reduce((sum, r) => sum + Number(r.total_due_amount || 0), 0)) },
+      { Metric: 'Subscription Dues Breakdown (INR)', Value: Number(duePaymentsSummary?.breakdown?.subscription_dues || 0) },
+      { Metric: 'Extra Students Dues Breakdown (INR)', Value: Number(duePaymentsSummary?.breakdown?.extra_students_dues || 0) },
+      { Metric: 'Cart Addons Dues Breakdown (INR)', Value: Number(duePaymentsSummary?.breakdown?.addons_dues || 0) },
+      { Metric: 'Customization Dues Breakdown (INR)', Value: Number(duePaymentsSummary?.breakdown?.customization_dues || 0) },
+    ]
+
+    const wb = XLSX.utils.book_new()
+
+    const wsList = XLSX.utils.json_to_sheet(listData)
+    wsList['!cols'] = [
+      { wch: 6 }, { wch: 16 }, { wch: 30 }, { wch: 26 }, { wch: 22 }, { wch: 16 }, { wch: 28 },
+      { wch: 10 }, { wch: 16 }, { wch: 16 }, { wch: 22 }, { wch: 20 }, { wch: 18 }, { wch: 15 },
+      { wch: 13 }, { wch: 10 }, { wch: 34 }, { wch: 20 }, { wch: 16 }, { wch: 16 }, { wch: 18 },
+      { wch: 14 }, { wch: 14 }, { wch: 18 }, { wch: 18 }, { wch: 20 }, { wch: 16 }, { wch: 18 },
+      { wch: 40 }, { wch: 22 }, { wch: 20 }, { wch: 40 }, { wch: 20 },
+    ]
+    XLSX.utils.book_append_sheet(wb, wsList, 'Due Payments List')
+
+    if (itemBreakdownData.length > 0) {
+      const wsItems = XLSX.utils.json_to_sheet(itemBreakdownData)
+      wsItems['!cols'] = [
+        { wch: 16 }, { wch: 30 }, { wch: 22 }, { wch: 16 }, { wch: 42 }, { wch: 18 },
+        { wch: 18 }, { wch: 14 }, { wch: 18 },
+      ]
+      XLSX.utils.book_append_sheet(wb, wsItems, 'Addons & Customizations')
+    }
+
+    const wsSummary = XLSX.utils.json_to_sheet(summaryData)
+    wsSummary['!cols'] = [{ wch: 36 }, { wch: 28 }]
+    XLSX.utils.book_append_sheet(wb, wsSummary, 'Summary')
+
+    const dateStr = new Date().toISOString().split('T')[0]
+    XLSX.writeFile(wb, `due-payments-report-${dateStr}.xlsx`)
+    flashSuccess(`Exported ${rows.length} due payment record(s) to Excel.`)
   }
 
   // ── OFFLINE / MANUAL PAYMENT RECORDING ──────────────────────────────────────
@@ -2760,6 +2912,15 @@ const AdminSaasClients = () => {
                     All SaaS subscription clients who have paid at least the initial processing fee. View last payment amount, due/paid status stamp, extra students dues, cart addons, customizations, and total due amounts.
                   </p>
                 </div>
+                <button
+                  onClick={handleExportDuePaymentsExcel}
+                  disabled={loadingDuePayments || getFilteredDuePaymentsClients().length === 0}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shrink-0"
+                  title="Download Due Payments list and full details as Excel (.xlsx)"
+                >
+                  <span>📊</span>
+                  <span>Export to Excel</span>
+                </button>
               </div>
 
               {/* Summary Metrics Grid */}
@@ -2933,27 +3094,7 @@ const AdminSaasClients = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {duePaymentsClients
-                        .filter(c => {
-                          const q = dueSearchQuery.toLowerCase().trim()
-                          const matchesSearch = !q ||
-                            (c.client_name || '').toLowerCase().includes(q) ||
-                            (c.client_id || '').toString().toLowerCase().includes(q) ||
-                            (c.school_name || '').toLowerCase().includes(q) ||
-                            (c.company_name || '').toLowerCase().includes(q) ||
-                            (c.email || '').toLowerCase().includes(q) ||
-                            (c.state || '').toLowerCase().includes(q)
-
-                          const matchesFilter = dueStatusFilter === 'all' ||
-                            (dueStatusFilter === 'due' && c.due_stamp === 'DUE') ||
-                            (dueStatusFilter === 'paid' && c.due_stamp === 'PAID') ||
-                            (dueStatusFilter === 'first_sub' && c.due_reasons?.some(r => r.key === 'first_subscription_unpaid')) ||
-                            (dueStatusFilter === 'renewal' && c.due_reasons?.some(r => r.key === 'subscription_renewal_due')) ||
-                            (dueStatusFilter === 'addons' && c.due_reasons?.some(r => r.key === 'extra_students' || r.key?.includes('addon') || r.key === 'customization'))
-
-                          return matchesSearch && matchesFilter
-                        })
-                        .sort((a, b) => (Number(b.due_days_count) || 0) - (Number(a.due_days_count) || 0))
+                      {getFilteredDuePaymentsClients()
                         .map((c) => (
                           <tr key={c.id} className="hover:bg-slate-50/60 transition-colors">
                             {/* 1. Client Info & ID */}
