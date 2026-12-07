@@ -1,8 +1,9 @@
 import React, { useState } from 'react'
 import { Helmet } from 'react-helmet-async'
+import JournalEntryTab from '../../components/admin/accounts/JournalEntryTab'
 
 const AdminAnalytics = () => {
-  const [activeTab, setActiveTab] = useState('payment_received')
+  const [activeTab, setActiveTab] = useState('journal_entry')
 
   return (
     <>
@@ -27,10 +28,11 @@ const AdminAnalytics = () => {
 
         {/* White container card for tabs and content */}
         <div className="bg-white rounded-3xl border border-slate-200/80 shadow-md p-6">
-          
+
           {/* Tabs row */}
           <div className="flex flex-wrap items-center gap-1 border-b border-slate-200/60 pb-3 mb-6">
             {[
+              { id: 'journal_entry', label: 'Journal Entry' },
               { id: 'payment_received', label: 'Payment Received' },
               { id: 'due_payment', label: 'Due Payment' },
               { id: 'total_sales', label: 'Total Sales' },
@@ -41,16 +43,18 @@ const AdminAnalytics = () => {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-5 py-2.5 rounded-t-lg text-sm font-bold transition-all cursor-pointer border-t-2 ${
-                  activeTab === tab.id
+                className={`px-5 py-2.5 rounded-t-lg text-sm font-bold transition-all cursor-pointer border-t-2 ${activeTab === tab.id
                     ? 'bg-white border-[#ef4444] text-[#ef4444] -mb-[13px] z-10'
                     : 'bg-slate-50 hover:bg-slate-100 text-slate-400 border-transparent'
-                }`}
+                  }`}
               >
                 {tab.label}
               </button>
             ))}
           </div>
+
+          {/* Tab Content 0: Journal Entry */}
+          {activeTab === 'journal_entry' && <JournalEntryTab />}
 
           {/* Tab Content 1: Payment Received */}
           {activeTab === 'payment_received' && (
@@ -327,7 +331,7 @@ const AdminAnalytics = () => {
 
               {/* Grid: Liabilities and Assets */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                
+
                 {/* Liabilities Panel */}
                 <div className="bg-white rounded-2xl border border-slate-200/80 shadow-md overflow-hidden">
                   <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 font-bold uppercase tracking-wider text-[10px] text-slate-500 flex justify-between">
