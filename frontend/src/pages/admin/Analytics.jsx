@@ -1,6 +1,10 @@
 import React, { useState } from 'react'
 import { Helmet } from 'react-helmet-async'
 import JournalEntryTab from '../../components/admin/accounts/JournalEntryTab'
+import GeneralLedgerTab from '../../components/admin/accounts/GeneralLedgerTab'
+import TrialBalanceTab from '../../components/admin/accounts/TrialBalanceTab'
+import ProfitLossTab from '../../components/admin/accounts/ProfitLossTab'
+import BalanceSheetTab from '../../components/admin/accounts/BalanceSheetTab'
 
 const AdminAnalytics = () => {
   const [activeTab, setActiveTab] = useState('journal_entry')
@@ -33,12 +37,15 @@ const AdminAnalytics = () => {
           <div className="flex flex-wrap items-center gap-1 border-b border-slate-200/60 pb-3 mb-6">
             {[
               { id: 'journal_entry', label: 'Journal Entry' },
-              { id: 'payment_received', label: 'Payment Received' },
-              { id: 'due_payment', label: 'Due Payment' },
-              { id: 'total_sales', label: 'Total Sales' },
-              { id: 'petty_cash', label: 'Petty Cash' },
-              { id: 'expenditure', label: 'Expenditure' },
+              { id: 'general_ledger', label: 'General Ledger' },
+              { id: 'trial_balance', label: 'Trial Balance' },
+              { id: 'profit_loss', label: 'Profit & Loss' },
               { id: 'balance_sheet', label: 'Balance Sheet' },
+              // { id: 'payment_received', label: 'Payment Received' },
+              // { id: 'due_payment', label: 'Due Payment' },
+              // { id: 'total_sales', label: 'Total Sales' },
+              // { id: 'petty_cash', label: 'Petty Cash' },
+              // { id: 'expenditure', label: 'Expenditure' },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -56,6 +63,20 @@ const AdminAnalytics = () => {
           {/* Tab Content 0: Journal Entry */}
           {activeTab === 'journal_entry' && <JournalEntryTab />}
 
+          {/* Tab Content 1: General Ledger */}
+          {activeTab === 'general_ledger' && <GeneralLedgerTab />}
+
+          {/* Tab Content 2: Trial Balance */}
+          {activeTab === 'trial_balance' && <TrialBalanceTab />}
+
+          {/* Tab Content 3: Profit & Loss */}
+          {activeTab === 'profit_loss' && <ProfitLossTab />}
+
+          {/* Tab Content 4: Balance Sheet (Live from Journal) */}
+          {activeTab === 'balance_sheet' && <BalanceSheetTab />}
+
+          {/* Hidden Static Placeholder Tabs (kept intact, hidden via false &&) */}
+          {false && (<>
           {/* Tab Content 1: Payment Received */}
           {activeTab === 'payment_received' && (
             <div className="space-y-6">
@@ -395,6 +416,7 @@ const AdminAnalytics = () => {
               </div>
             </div>
           )}
+          </>)}
 
         </div>
       </div>

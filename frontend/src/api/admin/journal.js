@@ -18,3 +18,15 @@ export const getAccountHeads = () =>
 export const createAccountHead = (data) =>
   client.post('/admin/account-heads', data)
 
+export const getGeneralLedger = (params = {}) =>
+  client.get('/admin/accounting/ledger', { params })
+
+export const getTrialBalance = (params = {}) =>
+  client.get('/admin/accounting/trial-balance', { params })
+
+export const getProfitAndLoss = (params = {}) =>
+  client.get('/admin/accounting/profit-loss', { params })
+
+export const getBalanceSheet = (params = {}) =>
+  client.get('/admin/accounting/balance-sheet', { params })
+
