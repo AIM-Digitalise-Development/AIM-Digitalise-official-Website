@@ -5,6 +5,9 @@ import GeneralLedgerTab from '../../components/admin/accounts/GeneralLedgerTab'
 import TrialBalanceTab from '../../components/admin/accounts/TrialBalanceTab'
 import ProfitLossTab from '../../components/admin/accounts/ProfitLossTab'
 import BalanceSheetTab from '../../components/admin/accounts/BalanceSheetTab'
+import CashFlowTab from '../../components/admin/accounts/CashFlowTab'
+import FundFlowTab from '../../components/admin/accounts/FundFlowTab'
+import BrsTab from '../../components/admin/accounts/BrsTab'
 
 const AdminAnalytics = () => {
   const [activeTab, setActiveTab] = useState('journal_entry')
@@ -41,6 +44,9 @@ const AdminAnalytics = () => {
               { id: 'trial_balance', label: 'Trial Balance' },
               { id: 'profit_loss', label: 'Profit & Loss' },
               { id: 'balance_sheet', label: 'Balance Sheet' },
+              { id: 'cash_flow', label: 'Cash Flow' },
+              { id: 'fund_flow', label: 'Fund Flow' },
+              { id: 'brs', label: 'BRS' },
               // { id: 'payment_received', label: 'Payment Received' },
               // { id: 'due_payment', label: 'Due Payment' },
               // { id: 'total_sales', label: 'Total Sales' },
@@ -74,6 +80,15 @@ const AdminAnalytics = () => {
 
           {/* Tab Content 4: Balance Sheet (Live from Journal) */}
           {activeTab === 'balance_sheet' && <BalanceSheetTab />}
+
+          {/* Tab Content 5: Cash Flow Statement */}
+          {activeTab === 'cash_flow' && <CashFlowTab />}
+
+          {/* Tab Content 6: Fund Flow Statement */}
+          {activeTab === 'fund_flow' && <FundFlowTab />}
+
+          {/* Tab Content 7: Bank Reconciliation Statement (BRS) */}
+          {activeTab === 'brs' && <BrsTab />}
 
           {/* Hidden Static Placeholder Tabs (kept intact, hidden via false &&) */}
           {false && (<>

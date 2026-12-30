@@ -2,11 +2,31 @@ import React, { useEffect, useMemo, useState } from 'react'
 import {
   getJournalEntries,
   createJournalEntry,
+  recordGatewaySettlement,
   deleteJournalEntry,
   syncJournalEntries,
   getAccountHeads,
   createAccountHead,
 } from '../../../api/admin/journal'
+
+const SUB_TYPES_BY_TYPE = {
+  asset: [
+    { value: 'current_asset', label: 'Current Asset (Receivable/TDS/GST)' },
+    { value: 'cash_bank', label: 'Cash or Bank Account' },
+    { value: 'gateway_clearing', label: 'Gateway Clearing (Razorpay/Khalti)' },
+    { value: 'fixed_asset', label: 'Fixed Asset (Investing)' },
+  ],
+  liability: [
+    { value: 'current_liability', label: 'Current Liability (Payable/GST/TDS)' },
+    { value: 'non_current_liability', label: 'Long-Term Loan (Financing)' },
+  ],
+  equity: [{ value: 'equity', label: 'Equity / Capital / Drawings' }],
+  income: [{ value: 'income', label: 'Operating / Other Income' }],
+  expense: [
+    { value: 'expense', label: 'Operating Expense' },
+    { value: 'non_cash_expense', label: 'Non-Cash Expense (Depreciation)' },
+  ],
+}
 
 const CURRENCY_SYMBOL = {
   INR: '₹',
@@ -38,6 +58,7 @@ const SOURCE_LABELS = {
   subscription_payment: 'Subscription',
   addon_payment: 'Add-on Service',
   customization_payment: 'Customization',
+  customization_offline: 'Customization (Offline)',
   public_id_card_order: 'ID Card Order',
   partner_registration: 'Partner Fee',
   general_client_payment: 'General Quotation',
@@ -60,6 +81,23 @@ const JournalEntryTab = () => {
   const [toDate, setToDate] = useState('')
   const [sourceType, setSourceType] = useState('all')
   const [headFilter, setHeadFilter] = useState('')
+  const [currency, setCurrency] = useState('INR')
+  const [currencies, setCurrencies] = useState(['INR'])
+
+  // Gateway Settlement Modal
+  const [showSettlementModal, setShowSettlementModal] = useState(false)
+  const [settlementSaving, setSettlementSaving] = useState(false)
+  const [settlementError, setSettlementError] = useState('')
+  const [settlementForm, setSettlementForm] = useState({
+    entry_date: new Date().toISOString().slice(0, 10),
+    clearing_account_head_id: '',
+    bank_account_head_id: '',
+    gross_amount: '',
+    gateway_fee: '',
+    reference_no: '',
+    currency: 'INR',
+    narration: '',
+  })
 
   // New Journal Entry Modal
   const [showModal, setShowModal] = useState(false)
@@ -78,7 +116,7 @@ const JournalEntryTab = () => {
 
   // Account Heads Modal
   const [showHeadsModal, setShowHeadsModal] = useState(false)
-  const [newHead, setNewHead] = useState({ name: '', code: '', type: 'expense' })
+  const [newHead, setNewHead] = useState({ name: '', code: '', type: 'expense', sub_type: 'expense' })
   const [headSaving, setHeadSaving] = useState(false)
   const [headError, setHeadError] = useState('')
 
@@ -102,7 +140,7 @@ const JournalEntryTab = () => {
     setLoading(true)
     setError('')
     try {
-      const params = {}
+      const params = { currency }
       if (search.trim()) params.search = search.trim()
       if (fromDate) params.from_date = fromDate
       if (toDate) params.to_date = toDate
@@ -113,6 +151,9 @@ const JournalEntryTab = () => {
       if (res.data?.success) {
         setEntries(res.data.data || [])
         setSummary(res.data.summary || { count: 0, total_debit: 0, total_credit: 0 })
+        if (Array.isArray(res.data.currencies) && res.data.currencies.length > 0) {
+          setCurrencies(res.data.currencies)
+        }
       } else {
         setError(res.data?.message || 'Failed to load journal entries.')
       }
@@ -129,7 +170,7 @@ const JournalEntryTab = () => {
 
   useEffect(() => {
     fetchEntries()
-  }, [fromDate, toDate, sourceType, headFilter])
+  }, [fromDate, toDate, sourceType, headFilter, currency])
 
   const handleSync = async () => {
     setSyncing(true)
@@ -274,9 +315,10 @@ const JournalEntryTab = () => {
         name: newHead.name.trim(),
         code: newHead.code.trim() || undefined,
         type: newHead.type,
+        sub_type: newHead.sub_type || undefined,
       })
       if (res.data?.success) {
-        setNewHead({ name: '', code: '', type: 'expense' })
+        setNewHead({ name: '', code: '', type: 'expense', sub_type: 'expense' })
         await fetchHeads()
         showToastMsg('Account head added.')
       }
@@ -284,6 +326,50 @@ const JournalEntryTab = () => {
       setHeadError(err.response?.data?.message || 'Failed to create account head.')
     } finally {
       setHeadSaving(false)
+    }
+  }
+
+  const openSettlementModal = () => {
+    const rzp = heads.find((h) => h.code === '1003') || heads.find((h) => h.sub_type === 'gateway_clearing')
+    const bank = heads.find((h) => h.code === '1002') || heads.find((h) => h.sub_type === 'cash_bank' && h.code !== '1001')
+    setSettlementError('')
+    setSettlementForm({
+      entry_date: new Date().toISOString().slice(0, 10),
+      clearing_account_head_id: rzp ? String(rzp.id) : '',
+      bank_account_head_id: bank ? String(bank.id) : '',
+      gross_amount: '',
+      gateway_fee: '',
+      reference_no: '',
+      currency: currency === 'ALL' ? 'INR' : currency,
+      narration: '',
+    })
+    setShowSettlementModal(true)
+  }
+
+  const handleSaveSettlement = async (e) => {
+    e.preventDefault()
+    setSettlementError('')
+    setSettlementSaving(true)
+    try {
+      const res = await recordGatewaySettlement({
+        entry_date: settlementForm.entry_date,
+        clearing_account_head_id: Number(settlementForm.clearing_account_head_id),
+        bank_account_head_id: Number(settlementForm.bank_account_head_id),
+        gross_amount: parseFloat(settlementForm.gross_amount) || 0,
+        gateway_fee: parseFloat(settlementForm.gateway_fee) || 0,
+        reference_no: settlementForm.reference_no.trim() || null,
+        currency: settlementForm.currency,
+        narration: settlementForm.narration.trim() || undefined,
+      })
+      if (res.data?.success) {
+        setShowSettlementModal(false)
+        showToastMsg('Gateway settlement transferred to Bank A/c.')
+        await fetchEntries()
+      }
+    } catch (err) {
+      setSettlementError(err.response?.data?.message || 'Failed to record gateway settlement.')
+    } finally {
+      setSettlementSaving(false)
     }
   }
 
@@ -312,6 +398,13 @@ const JournalEntryTab = () => {
             className="px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition cursor-pointer disabled:opacity-60"
           >
             {syncing ? 'Syncing...' : '↻ Sync Transactions'}
+          </button>
+          <button
+            type="button"
+            onClick={openSettlementModal}
+            className="px-3.5 py-2 rounded-xl text-xs font-bold border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 transition cursor-pointer"
+          >
+            ⇄ Gateway Settlement
           </button>
           <button
             type="button"
@@ -346,7 +439,7 @@ const JournalEntryTab = () => {
       )}
 
       {/* Filters */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 bg-slate-50/80 p-3.5 rounded-2xl border border-slate-200/70">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 bg-slate-50/80 p-3.5 rounded-2xl border border-slate-200/70">
         <div className="lg:col-span-2 flex gap-2">
           <input
             type="text"
@@ -412,6 +505,18 @@ const JournalEntryTab = () => {
             </option>
           ))}
         </select>
+
+        <select
+          value={currency}
+          onChange={(e) => setCurrency(e.target.value)}
+          className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#1e3e6b]"
+          title="Currency"
+        >
+          {currencies.map((c) => (
+            <option key={c} value={c}>{c}</option>
+          ))}
+          <option value="ALL">All Currencies</option>
+        </select>
       </div>
 
       {/* General Journal Table */}
@@ -446,11 +551,99 @@ const JournalEntryTab = () => {
                   const rowBg = isEven ? 'bg-emerald-50/40' : 'bg-white'
                   const lines = entry.lines || []
 
-                  return (
+                  const openSettlementModal = () => {
+    const rzp = heads.find((h) => h.code === '1003') || heads.find((h) => h.sub_type === 'gateway_clearing')
+    const bank = heads.find((h) => h.code === '1002') || heads.find((h) => h.sub_type === 'cash_bank' && h.code !== '1001')
+    setSettlementError('')
+    setSettlementForm({
+      entry_date: new Date().toISOString().slice(0, 10),
+      clearing_account_head_id: rzp ? String(rzp.id) : '',
+      bank_account_head_id: bank ? String(bank.id) : '',
+      gross_amount: '',
+      gateway_fee: '',
+      reference_no: '',
+      currency: currency === 'ALL' ? 'INR' : currency,
+      narration: '',
+    })
+    setShowSettlementModal(true)
+  }
+
+  const handleSaveSettlement = async (e) => {
+    e.preventDefault()
+    setSettlementError('')
+    setSettlementSaving(true)
+    try {
+      const res = await recordGatewaySettlement({
+        entry_date: settlementForm.entry_date,
+        clearing_account_head_id: Number(settlementForm.clearing_account_head_id),
+        bank_account_head_id: Number(settlementForm.bank_account_head_id),
+        gross_amount: parseFloat(settlementForm.gross_amount) || 0,
+        gateway_fee: parseFloat(settlementForm.gateway_fee) || 0,
+        reference_no: settlementForm.reference_no.trim() || null,
+        currency: settlementForm.currency,
+        narration: settlementForm.narration.trim() || undefined,
+      })
+      if (res.data?.success) {
+        setShowSettlementModal(false)
+        showToastMsg('Gateway settlement transferred to Bank A/c.')
+        await fetchEntries()
+      }
+    } catch (err) {
+      setSettlementError(err.response?.data?.message || 'Failed to record gateway settlement.')
+    } finally {
+      setSettlementSaving(false)
+    }
+  }
+
+  return (
                     <React.Fragment key={entry.id}>
                       {lines.map((line, lIdx) => {
                         const isCredit = Number(line.credit) > 0 && Number(line.debit) === 0
-                        return (
+                        const openSettlementModal = () => {
+    const rzp = heads.find((h) => h.code === '1003') || heads.find((h) => h.sub_type === 'gateway_clearing')
+    const bank = heads.find((h) => h.code === '1002') || heads.find((h) => h.sub_type === 'cash_bank' && h.code !== '1001')
+    setSettlementError('')
+    setSettlementForm({
+      entry_date: new Date().toISOString().slice(0, 10),
+      clearing_account_head_id: rzp ? String(rzp.id) : '',
+      bank_account_head_id: bank ? String(bank.id) : '',
+      gross_amount: '',
+      gateway_fee: '',
+      reference_no: '',
+      currency: currency === 'ALL' ? 'INR' : currency,
+      narration: '',
+    })
+    setShowSettlementModal(true)
+  }
+
+  const handleSaveSettlement = async (e) => {
+    e.preventDefault()
+    setSettlementError('')
+    setSettlementSaving(true)
+    try {
+      const res = await recordGatewaySettlement({
+        entry_date: settlementForm.entry_date,
+        clearing_account_head_id: Number(settlementForm.clearing_account_head_id),
+        bank_account_head_id: Number(settlementForm.bank_account_head_id),
+        gross_amount: parseFloat(settlementForm.gross_amount) || 0,
+        gateway_fee: parseFloat(settlementForm.gateway_fee) || 0,
+        reference_no: settlementForm.reference_no.trim() || null,
+        currency: settlementForm.currency,
+        narration: settlementForm.narration.trim() || undefined,
+      })
+      if (res.data?.success) {
+        setShowSettlementModal(false)
+        showToastMsg('Gateway settlement transferred to Bank A/c.')
+        await fetchEntries()
+      }
+    } catch (err) {
+      setSettlementError(err.response?.data?.message || 'Failed to record gateway settlement.')
+    } finally {
+      setSettlementSaving(false)
+    }
+  }
+
+  return (
                           <tr
                             key={line.id}
                             className={`${rowBg} border-b border-slate-200/70 hover:bg-slate-50/80 transition-colors`}
@@ -531,10 +724,10 @@ const JournalEntryTab = () => {
                     Grand Total (All Displayed Entries)
                   </td>
                   <td className="px-4 py-3 text-right text-emerald-700 border-l border-slate-200">
-                    {formatAmount(summary.total_debit, 'INR')}
+                    {formatAmount(summary.total_debit, currency === 'ALL' ? 'INR' : currency)}
                   </td>
                   <td className="px-4 py-3 text-right text-emerald-700 border-l border-slate-200">
-                    {formatAmount(summary.total_credit, 'INR')}
+                    {formatAmount(summary.total_credit, currency === 'ALL' ? 'INR' : currency)}
                   </td>
                 </tr>
               </tfoot>
@@ -787,26 +980,30 @@ const JournalEntryTab = () => {
               </div>
             )}
 
-            <form onSubmit={handleCreateHead} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-              <input
-                type="text"
-                placeholder="Code (opt)"
-                value={newHead.code}
-                onChange={(e) => setNewHead({ ...newHead, code: e.target.value })}
-                className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
-              />
-              <input
-                type="text"
-                required
-                placeholder="Account Head Name *"
-                value={newHead.name}
-                onChange={(e) => setNewHead({ ...newHead, name: e.target.value })}
-                className="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-xs"
-              />
-              <div className="flex gap-1.5">
+            <form onSubmit={handleCreateHead} className="space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <input
+                  type="text"
+                  placeholder="Code (opt)"
+                  value={newHead.code}
+                  onChange={(e) => setNewHead({ ...newHead, code: e.target.value })}
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Account Head Name *"
+                  value={newHead.name}
+                  onChange={(e) => setNewHead({ ...newHead, name: e.target.value })}
+                  className="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                />
                 <select
                   value={newHead.type}
-                  onChange={(e) => setNewHead({ ...newHead, type: e.target.value })}
+                  onChange={(e) => {
+                    const nextType = e.target.value
+                    const firstSub = SUB_TYPES_BY_TYPE[nextType]?.[0]?.value || nextType
+                    setNewHead({ ...newHead, type: nextType, sub_type: firstSub })
+                  }}
                   className="w-full px-2 py-2 rounded-xl border border-slate-200 text-xs"
                 >
                   <option value="expense">Expense</option>
@@ -815,12 +1012,23 @@ const JournalEntryTab = () => {
                   <option value="income">Income</option>
                   <option value="equity">Equity</option>
                 </select>
+              </div>
+              <div className="flex gap-2">
+                <select
+                  value={newHead.sub_type}
+                  onChange={(e) => setNewHead({ ...newHead, sub_type: e.target.value })}
+                  className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                >
+                  {(SUB_TYPES_BY_TYPE[newHead.type] || []).map((st) => (
+                    <option key={st.value} value={st.value}>{st.label}</option>
+                  ))}
+                </select>
                 <button
                   type="submit"
                   disabled={headSaving}
-                  className="px-3 py-2 rounded-xl bg-[#1e3e6b] text-white text-xs font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#1e3e6b] text-white text-xs font-bold cursor-pointer"
                 >
-                  Add
+                  Add Head
                 </button>
               </div>
             </form>
@@ -831,7 +1039,7 @@ const JournalEntryTab = () => {
                   <tr>
                     <th className="px-3 py-2 text-left">Code</th>
                     <th className="px-3 py-2 text-left">Account Head</th>
-                    <th className="px-3 py-2 text-left">Type</th>
+                    <th className="px-3 py-2 text-left">Type / Classification</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -840,13 +1048,101 @@ const JournalEntryTab = () => {
                       <td className="px-3 py-2 font-mono text-slate-500">{h.code}</td>
                       <td className="px-3 py-2 font-bold text-slate-700">{h.name}</td>
                       <td className="px-3 py-2 uppercase text-[10px] font-bold text-slate-500">
-                        {h.type}
+                        {h.type} {h.sub_type ? `· ${h.sub_type.replace(/_/g, ' ')}` : ''}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Gateway Settlement (Clearing -> Bank A/c minus fees) */}
+      {showSettlementModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h4 className="text-base font-black text-[#1e3e6b]">Record Gateway Settlement</h4>
+                <p className="text-[11px] text-slate-500">
+                  Move settled money from Razorpay/Khalti Clearing to Company Bank A/c.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSettlementModal(false)}
+                className="text-slate-400 hover:text-slate-700 font-bold text-lg cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            {settlementError && (
+              <div className="px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+                {settlementError}
+              </div>
+            )}
+            <form onSubmit={handleSaveSettlement} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Settlement Date *</label>
+                  <input type="date" required value={settlementForm.entry_date} onChange={(e) => setSettlementForm({ ...settlementForm, entry_date: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Currency</label>
+                  <select value={settlementForm.currency} onChange={(e) => setSettlementForm({ ...settlementForm, currency: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200">
+                    <option value="INR">INR (₹)</option>
+                    <option value="NPR">NPR (रू)</option>
+                    <option value="BTN">BTN (Nu.)</option>
+                    <option value="USD">USD ($)</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">From Clearing Account *</label>
+                <select required value={settlementForm.clearing_account_head_id} onChange={(e) => setSettlementForm({ ...settlementForm, clearing_account_head_id: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200">
+                  <option value="">Select Clearing Account</option>
+                  {heads.filter((h) => h.sub_type === 'gateway_clearing').map((h) => (
+                    <option key={h.id} value={h.id}>{h.code} - {h.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">To Bank Account *</label>
+                <select required value={settlementForm.bank_account_head_id} onChange={(e) => setSettlementForm({ ...settlementForm, bank_account_head_id: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200">
+                  <option value="">Select Bank Account</option>
+                  {heads.filter((h) => h.sub_type === 'cash_bank' && h.code !== '1001').map((h) => (
+                    <option key={h.id} value={h.id}>{h.code} - {h.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Gross Settled *</label>
+                  <input type="number" min="0.01" step="0.01" required placeholder="e.g. 50000" value={settlementForm.gross_amount} onChange={(e) => setSettlementForm({ ...settlementForm, gross_amount: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Gateway Fee (incl. GST)</label>
+                  <input type="number" min="0" step="0.01" placeholder="e.g. 1180" value={settlementForm.gateway_fee} onChange={(e) => setSettlementForm({ ...settlementForm, gateway_fee: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+                </div>
+              </div>
+              {Number(settlementForm.gross_amount) > 0 && (
+                <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
+                  Net credited to Bank A/c: {(Math.max(0, (parseFloat(settlementForm.gross_amount) || 0) - (parseFloat(settlementForm.gateway_fee) || 0))).toFixed(2)}
+                </div>
+              )}
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Settlement / UTR Ref</label>
+                <input type="text" placeholder="e.g. setl_xxxxx" value={settlementForm.reference_no} onChange={(e) => setSettlementForm({ ...settlementForm, reference_no: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowSettlementModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 font-bold text-slate-600 cursor-pointer">Cancel</button>
+                <button type="submit" disabled={settlementSaving} className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer">
+                  {settlementSaving ? 'Saving...' : 'Post Settlement'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

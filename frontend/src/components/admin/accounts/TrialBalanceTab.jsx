@@ -1,13 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { getTrialBalance } from '../../../api/admin/journal'
-
-const fmt = (val) =>
-  Number(val || 0) > 0
-    ? `₹${Number(val).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-    : ''
-
-const fmtZero = (val) =>
-  `₹${Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+import { getTrialBalance, formatMoney } from '../../../api/admin/journal'
 
 const TYPE_BADGE = {
   asset: 'bg-blue-50 text-blue-700 border-blue-200',
@@ -21,14 +13,18 @@ const TrialBalanceTab = () => {
   const [data, setData] = useState(null)
   const [fromDate, setFromDate] = useState('')
   const [asOfDate, setAsOfDate] = useState('')
+  const [currency, setCurrency] = useState('INR')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+
+  const fmt = (val) => formatMoney(val, currency, true)
+  const fmtZero = (val) => formatMoney(val, currency)
 
   const fetchTB = async () => {
     setLoading(true)
     setError('')
     try {
-      const params = {}
+      const params = { currency }
       if (fromDate) params.from_date = fromDate
       if (asOfDate) params.as_of_date = asOfDate
       const res = await getTrialBalance(params)
@@ -46,9 +42,10 @@ const TrialBalanceTab = () => {
 
   useEffect(() => {
     fetchTB()
-  }, [fromDate, asOfDate])
+  }, [fromDate, asOfDate, currency])
 
   const rows = data?.rows || []
+  const currencies = data?.currencies || ['INR']
 
   return (
     <div className="space-y-5">
@@ -104,6 +101,20 @@ const TrialBalanceTab = () => {
             onChange={(e) => setAsOfDate(e.target.value)}
             className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"
           />
+        </div>
+        <div>
+          <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+            Currency
+          </label>
+          <select
+            value={currency}
+            onChange={(e) => setCurrency(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+          >
+            {currencies.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
         </div>
       </div>
 

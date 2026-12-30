@@ -1,20 +1,20 @@
 import React, { useEffect, useState } from 'react'
-import { getBalanceSheet } from '../../../api/admin/journal'
-
-const fmt = (val) =>
-  `₹${Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+import { getBalanceSheet, formatMoney } from '../../../api/admin/journal'
 
 const BalanceSheetTab = () => {
   const [data, setData] = useState(null)
   const [asOfDate, setAsOfDate] = useState('')
+  const [currency, setCurrency] = useState('INR')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+
+  const fmt = (val) => formatMoney(val, currency)
 
   const fetchBS = async () => {
     setLoading(true)
     setError('')
     try {
-      const params = {}
+      const params = { currency }
       if (asOfDate) params.as_of_date = asOfDate
       const res = await getBalanceSheet(params)
       if (res.data?.success) {
@@ -31,11 +31,12 @@ const BalanceSheetTab = () => {
 
   useEffect(() => {
     fetchBS()
-  }, [asOfDate])
+  }, [asOfDate, currency])
 
   const assets = data?.assets || []
   const liabilities = data?.liabilities || []
   const equity = data?.equity || []
+  const currencies = data?.currencies || ['INR']
 
   return (
     <div className="space-y-5">
@@ -80,6 +81,20 @@ const BalanceSheetTab = () => {
             onChange={(e) => setAsOfDate(e.target.value)}
             className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"
           />
+        </div>
+        <div>
+          <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+            Currency
+          </label>
+          <select
+            value={currency}
+            onChange={(e) => setCurrency(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+          >
+            {currencies.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
         </div>
       </div>
 

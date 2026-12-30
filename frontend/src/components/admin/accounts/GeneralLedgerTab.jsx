@@ -1,29 +1,23 @@
 import React, { useEffect, useState } from 'react'
-import { getGeneralLedger } from '../../../api/admin/journal'
-
-const fmt = (val) =>
-  `₹${Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-
-const formatDate = (dateStr) => {
-  if (!dateStr) return ''
-  const d = new Date(dateStr)
-  if (Number.isNaN(d.getTime())) return dateStr
-  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`
-}
+import { getGeneralLedger, formatMoney, formatDisplayDate } from '../../../api/admin/journal'
 
 const GeneralLedgerTab = () => {
   const [data, setData] = useState(null)
   const [accountHeadId, setAccountHeadId] = useState('')
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
+  const [currency, setCurrency] = useState('INR')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+
+  const fmt = (val) => formatMoney(val, currency)
+  const formatDate = formatDisplayDate
 
   const fetchLedger = async () => {
     setLoading(true)
     setError('')
     try {
-      const params = {}
+      const params = { currency }
       if (accountHeadId) params.account_head_id = accountHeadId
       if (fromDate) params.from_date = fromDate
       if (toDate) params.to_date = toDate
@@ -46,9 +40,10 @@ const GeneralLedgerTab = () => {
 
   useEffect(() => {
     fetchLedger()
-  }, [accountHeadId, fromDate, toDate])
+  }, [accountHeadId, fromDate, toDate, currency])
 
   const heads = data?.account_heads || []
+  const currencies = data?.currencies || ['INR']
   const selected = data?.selected_head
   const txns = data?.transactions || []
 
@@ -75,7 +70,7 @@ const GeneralLedgerTab = () => {
       </div>
 
       {/* Filters */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50/80 p-3.5 rounded-2xl border border-slate-200/70">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50/80 p-3.5 rounded-2xl border border-slate-200/70">
         <div>
           <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
             Account Head
@@ -115,6 +110,21 @@ const GeneralLedgerTab = () => {
             onChange={(e) => setToDate(e.target.value)}
             className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 focus:outline-none focus:border-[#1e3e6b]"
           />
+        </div>
+
+        <div>
+          <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+            Currency
+          </label>
+          <select
+            value={currency}
+            onChange={(e) => setCurrency(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:border-[#1e3e6b]"
+          >
+            {currencies.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
         </div>
       </div>
 

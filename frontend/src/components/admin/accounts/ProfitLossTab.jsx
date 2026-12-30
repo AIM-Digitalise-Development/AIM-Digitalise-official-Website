@@ -1,21 +1,21 @@
 import React, { useEffect, useState } from 'react'
-import { getProfitAndLoss } from '../../../api/admin/journal'
-
-const fmt = (val) =>
-  `₹${Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+import { getProfitAndLoss, formatMoney } from '../../../api/admin/journal'
 
 const ProfitLossTab = () => {
   const [data, setData] = useState(null)
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
+  const [currency, setCurrency] = useState('INR')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+
+  const fmt = (val) => formatMoney(val, currency)
 
   const fetchPL = async () => {
     setLoading(true)
     setError('')
     try {
-      const params = {}
+      const params = { currency }
       if (fromDate) params.from_date = fromDate
       if (toDate) params.to_date = toDate
       const res = await getProfitAndLoss(params)
@@ -33,10 +33,11 @@ const ProfitLossTab = () => {
 
   useEffect(() => {
     fetchPL()
-  }, [fromDate, toDate])
+  }, [fromDate, toDate, currency])
 
   const incomes = data?.income_items || []
   const expenses = data?.expense_items || []
+  const currencies = data?.currencies || ['INR']
 
   return (
     <div className="space-y-5">
@@ -78,6 +79,20 @@ const ProfitLossTab = () => {
             onChange={(e) => setToDate(e.target.value)}
             className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"
           />
+        </div>
+        <div>
+          <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
+            Currency
+          </label>
+          <select
+            value={currency}
+            onChange={(e) => setCurrency(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+          >
+            {currencies.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
         </div>
       </div>
 
