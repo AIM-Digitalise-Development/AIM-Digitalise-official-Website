@@ -50,6 +50,10 @@ export const approvePartner = (id) =>
 export const rejectPartner = (id, reason) =>
   adminFetch('POST', `/admin/partners/${id}/reject`, { reason })
 
+// POST /api/admin/partners/{id}/reset-password
+export const resetPartnerPassword = (id) =>
+  adminFetch('POST', `/admin/partners/${id}/reset-password`)
+
 // ─── Clients ──────────────────────────────────────────────────────────────────
 // GET /api/admin/clients
 export const getAdminClients = () =>

@@ -4,6 +4,7 @@ import {
   getAdminPartners,
   approvePartner,
   rejectPartner,
+  resetPartnerPassword,
   getAdminPartnerDocuments,
   getPartnersHierarchy,
   setPartnerRank,
@@ -23,6 +24,7 @@ const AdminPartners = () => {
   const [activeTab, setActiveTab] = useState('show_partner') // 'show_partner' | 'partner_sales' | 'partner_commission' | 'partner_reports' | 'hierarchy'
   const [activeSubTab, setActiveSubTab] = useState('info') // 'info' | 'docs'
   const [documentViewer, setDocumentViewer] = useState(null) // { name, filename, label }
+  const [resettingPassword, setResettingPassword] = useState(false)
 
   // Hierarchy states
   const [hierarchyData, setHierarchyData] = useState([])
@@ -372,6 +374,29 @@ const AdminPartners = () => {
     } catch (err) {
       const msg = err?.response?.data?.message || err.message
       alert(`Cannot reject: ${msg}`)
+    }
+  }
+
+  // Reset partner password — POST /api/admin/partners/{id}/reset-password
+  const handleResetPassword = async (partner) => {
+    if (!partner) return
+    const partnerLabel = partner.partner_name || partner.name || partner.partner_id
+    if (!window.confirm(`Reset password for ${partnerLabel} (${partner.partner_id}) to "12345678"?`)) {
+      return
+    }
+    setResettingPassword(true)
+    try {
+      const res = await resetPartnerPassword(partner.id)
+      if (res.data?.success) {
+        alert(res.data?.message || 'Partner password has been reset to 12345678 successfully.')
+      } else {
+        alert(res.data?.message || 'Failed to reset password.')
+      }
+    } catch (err) {
+      const msg = err?.response?.data?.message || err.message
+      alert(`Failed to reset password: ${msg}`)
+    } finally {
+      setResettingPassword(false)
     }
   }
 
@@ -1296,6 +1321,14 @@ const AdminPartners = () => {
                       ❌ Reject Partner
                     </button>
                   )}
+                  {/* Reset Password button */}
+                  <button
+                    onClick={() => handleResetPassword(selectedPartner)}
+                    disabled={resettingPassword}
+                    className="px-4 py-2 rounded-xl bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-700 text-xs font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {resettingPassword ? 'Resetting...' : '🔑 Reset Password'}
+                  </button>
                 </div>
                 <button
                   onClick={() => setSelectedPartner(null)}
