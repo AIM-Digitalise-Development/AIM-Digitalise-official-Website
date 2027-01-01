@@ -2,49 +2,154 @@ import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { Helmet } from 'react-helmet-async'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
-  getPartnerGeneralClients,
-  getPartnerGeneralClientById,
-  createPartnerGeneralClient,
-  updatePartnerGeneralClient,
-  updatePartnerGeneralClientStatus,
-  deletePartnerGeneralClient,
-  getPartnerGeneralServices,
-  createPartnerGeneralService,
-  updatePartnerGeneralService,
-  deletePartnerGeneralService,
-  createPartnerQuotation,
-  updatePartnerQuotation,
-  sendPartnerQuotationEmail,
-  getPartnerInvoiceDownloadUrl,
-  recordPartnerQuotationPayment,
-  getCountryTaxes,
-  updateCountryTax,
-  setCountryPrice,
+  PARTNER_API,
+  getPartnerGeneralClients as getGeneralClients,
+  getPartnerGeneralClientById as getGeneralClientById,
+  createPartnerGeneralClient as createGeneralClient,
+  updatePartnerGeneralClient as updateGeneralClient,
+  updatePartnerGeneralClientStatus as updateGeneralClientStatus,
+  getPartnerGeneralServices as getGeneralServices,
+  createPartnerQuotation as createQuotation,
+  getPartnerClientQuotations as getClientQuotations,
+  generatePartnerQuotationInvoice as generateQuotationInvoice,
+  recordPartnerQuotationPayment as recordQuotationPayment,
+  sendPartnerQuotationEmail as sendQuotation,
+  getPartnerInvoiceDownloadUrl as getAdminInvoiceDownloadUrl,
+  getPartnerCountryTaxes as getCountryTaxes,
+  getPartnerProductsPricing,
   getPublicProductsForCountry,
   getSubscriptionClients,
-  createPartnerLead,
+  recordPartnerGeneralClientFollowup as recordGeneralClientFollowup,
+  getPartnerGeneralClientFollowups as getGeneralClientFollowups,
+  createPartnerLead as createAdminLead,
 } from '../../api/partner'
 import { usePartnerAuthStore } from '../../store/partnerAuthStore'
 import companyLogo from '../../assets/images/logo.png'
 import payQrCode from '../../assets/images/payqr.png'
 
-export const normalizeService = (srv) => {
-  if (!srv || typeof srv !== 'object') return srv
+export const resolveClientCreator = (client, partnerMap = null, employeeMap = null) => {
+  if (!client) return { type: 'admin', name: 'Admin Sales Team', id: '', employeeId: '', partnerId: '', rawSoldBy: 'Admin' }
+
+  let creatorType = client.creator_type || ''
+  let creatorName = client.creator_name || client.sold_by_name || ''
+  let employeeId = client.employee_id || ''
+  let partnerId = client.partner_id || ''
+
+  const rawCode = String(client.sold_by || client.sold_by_name || 'Admin').trim()
+  const rawCodeLower = rawCode.toLowerCase()
+
+  // 1. Extract ID patterns
+  const pidMatch = rawCode.match(/PIDIN\d+/i) || rawCode.match(/PID\d+/i)
+  if (pidMatch) {
+    creatorType = 'partner'
+    partnerId = pidMatch[0].toUpperCase()
+  }
+
+  const aimMatch = rawCode.match(/AIM[A-Za-z0-9_-]*/i)
+  if (aimMatch) {
+    creatorType = 'employee'
+    employeeId = aimMatch[0].toUpperCase()
+  }
+
+  // 2. Partner Map Lookup
+  if (partnerMap && (creatorType === 'partner' || partnerId || rawCodeLower.includes('partner') || rawCode.startsWith('PID'))) {
+    creatorType = 'partner'
+    const pObj =
+      (partnerId && partnerMap.get(partnerId)) ||
+      partnerMap.get(rawCodeLower) ||
+      partnerMap.get(rawCode)
+    if (pObj) {
+      if (!partnerId) partnerId = pObj.partner_id || ''
+      if (!creatorName) creatorName = pObj.partner_name || pObj.organization_name || ''
+    }
+  }
+
+  // 3. Employee Map Lookup
+  if (employeeMap && (creatorType === 'employee' || employeeId || rawCodeLower.includes('employee') || rawCode.startsWith('AIM'))) {
+    creatorType = 'employee'
+    const eObj =
+      (employeeId && employeeMap.get(employeeId)) ||
+      employeeMap.get(rawCodeLower) ||
+      employeeMap.get(rawCode)
+    if (eObj) {
+      if (!employeeId) employeeId = eObj.employee_id || ''
+      if (!creatorName) {
+        const full = [eObj.first_name, eObj.last_name].filter(Boolean).join(' ')
+        creatorName = full || eObj.name || ''
+      }
+    }
+  }
+
+  // 4. Fallback name cleaning
+  if (!creatorName) {
+    let clean = rawCode
+      .replace(/^Partner:\s*/i, '')
+      .replace(/\s*\([^)]*\)/g, '')
+      .replace(/\s*\((admin|employee|partner)\)/gi, '')
+      .trim()
+    creatorName = clean || 'Admin Sales Team'
+  }
+
+  // 5. Final type determination
+  if (!creatorType) {
+    if (partnerId || rawCodeLower.includes('partner') || rawCode.startsWith('PID')) {
+      creatorType = 'partner'
+    } else if (employeeId || rawCodeLower.includes('employee') || rawCode.startsWith('AIM')) {
+      creatorType = 'employee'
+    } else {
+      creatorType = 'admin'
+    }
+  }
+
   return {
-    ...srv,
-    id: srv.id || srv._id || srv.service_id,
-    name: srv.name || srv.service_name || srv.title || srv.serviceName || srv.service_title || 'General Service',
-    hsn: srv.hsn || srv.hsn_code || srv.hsn_sac || srv.sac || srv.hsnCode || '998314',
-    unit: srv.unit || srv.unit_name || srv.unitType || 'Unit',
-    selling_price: Number(srv.selling_price ?? srv.price ?? srv.standard_rate ?? srv.standardRate ?? srv.rate ?? srv.amount ?? srv.cost ?? 0),
-    category: srv.category || srv.category_name || srv.type || 'Web Development',
-    description: srv.description || srv.service_description || srv.details || srv.desc || '',
-    is_active: srv.is_active !== undefined ? srv.is_active : true,
+    type: creatorType,
+    name: creatorName,
+    employeeId,
+    partnerId,
+    id: employeeId || partnerId || '',
+    rawSoldBy: rawCode,
   }
 }
 
+export const renderCreatorBadge = (creatorCode, personName = '', clientObj = null) => {
+  const code = String(creatorCode || clientObj?.sold_by || 'Admin').trim()
+  const codeLower = code.toLowerCase()
+
+  // Extract IDs
+  const pidMatch = code.match(/PID(?:IN|NP)\d+/i) || code.match(/PID\d+/i) || (clientObj?.partner_id ? [clientObj.partner_id] : null)
+  const aimMatch = code.match(/AIM[A-Za-z0-9_-]*/i) || (clientObj?.employee_id ? [clientObj.employee_id] : null)
+
+  const isPartner = Boolean(pidMatch) || codeLower.includes('partner') || clientObj?.creator_type === 'partner'
+  const isEmployee = Boolean(aimMatch) || codeLower.includes('employee') || clientObj?.creator_type === 'employee'
+
+  if (isPartner) {
+    const pId = pidMatch ? pidMatch[0].toUpperCase() : (clientObj?.partner_id || '')
+    return (
+      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/30 inline-block shadow-sm">
+        🤝 Partner {pId ? `(${pId})` : ''}
+      </span>
+    )
+  }
+
+  if (isEmployee) {
+    const empId = aimMatch ? aimMatch[0].toUpperCase() : (clientObj?.employee_id || '')
+    return (
+      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30 inline-block shadow-sm">
+        👔 Employee {empId ? `(${empId})` : ''}
+      </span>
+    )
+  }
+
+  // Admin / Default
+  return (
+    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 inline-block shadow-sm">
+      🏢 Admin
+    </span>
+  )
+}
+
 // Rich Text Editor Component for Annexure (with Toolbar & Hide/Collapse Toggle)
-export const RichAnnexureEditor = ({ value, onChange, theme = 'dark' }) => {
+export const RichAnnexureEditor = ({ value, onChange, theme = 'light' }) => {
   const [isCollapsed, setIsCollapsed] = useState(false)
   const editorRef = useRef(null)
 
@@ -72,14 +177,14 @@ export const RichAnnexureEditor = ({ value, onChange, theme = 'dark' }) => {
   const isDark = theme === 'dark'
 
   return (
-    <div className={`rounded-2xl border ${isDark ? 'bg-[#1a1e2d] border-white/10' : 'bg-slate-50 border-slate-200'} p-4 space-y-3 transition-all shadow-sm mb-4`}>
+    <div className={`rounded-2xl border ${isDark ? 'bg-[#1a1e2d] border-white/10' : 'bg-[#1a1e2d] border-white/10'} p-4 space-y-3 transition-all shadow-sm mb-4`}>
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <span className="text-base">📝</span>
-          <h4 className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-gray-200' : 'text-slate-800'}`}>
+          <h4 className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-gray-200' : 'text-gray-100'}`}>
             Annexure Specifications & Technical Details
           </h4>
-          <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+          <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/100/10 text-emerald-400 border border-emerald-500/20">
             Annexure Included
           </span>
         </div>
@@ -89,8 +194,8 @@ export const RichAnnexureEditor = ({ value, onChange, theme = 'dark' }) => {
           onClick={() => setIsCollapsed(!isCollapsed)}
           className={`px-3 py-1 rounded-xl text-xs font-bold transition-all border cursor-pointer flex items-center gap-1.5 ${
             isDark
-              ? 'bg-[#151722] border-white/10 text-gray-300 hover:bg-white/10'
-              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100 shadow-sm'
+              ? 'bg-[#151722] border-white/10 text-gray-300 hover:bg-[#1e2337]/10'
+              : 'bg-[#151722] border-white/15 text-gray-200 hover:bg-[#1e2337]/10 shadow-sm'
           }`}
         >
           <span>{isCollapsed ? '👁️ Show / Edit Annexure' : '🙈 Hide Section'}</span>
@@ -100,13 +205,13 @@ export const RichAnnexureEditor = ({ value, onChange, theme = 'dark' }) => {
       {!isCollapsed ? (
         <div className="space-y-2">
           {/* Advanced Formatting Toolbar */}
-          <div className={`flex flex-wrap items-center gap-1 p-1.5 rounded-xl border ${isDark ? 'bg-[#151722] border-white/10 text-gray-200' : 'bg-white border-slate-200 text-slate-700'}`}>
+          <div className={`flex flex-wrap items-center gap-1 p-1.5 rounded-xl border ${isDark ? 'bg-[#151722] border-white/10 text-gray-200' : 'bg-[#151722] border-white/10 text-gray-200'}`}>
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => handleCommand('bold')}
               title="Bold (Ctrl+B)"
-              className="px-2 py-1 rounded font-black text-xs border border-transparent hover:border-slate-300 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              className="px-2 py-1 rounded font-black text-xs border border-transparent hover:border-white/20 dark:hover:border-white/20 hover:bg-[#1e2337]/10 dark:hover:bg-[#1e2337]/10 cursor-pointer"
             >
               B
             </button>
@@ -115,7 +220,7 @@ export const RichAnnexureEditor = ({ value, onChange, theme = 'dark' }) => {
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => handleCommand('italic')}
               title="Italic (Ctrl+I)"
-              className="px-2 py-1 rounded italic font-bold text-xs border border-transparent hover:border-slate-300 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              className="px-2 py-1 rounded italic font-bold text-xs border border-transparent hover:border-white/20 dark:hover:border-white/20 hover:bg-[#1e2337]/10 dark:hover:bg-[#1e2337]/10 cursor-pointer"
             >
               I
             </button>
@@ -124,17 +229,17 @@ export const RichAnnexureEditor = ({ value, onChange, theme = 'dark' }) => {
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => handleCommand('underline')}
               title="Underline (Ctrl+U)"
-              className="px-2 py-1 rounded underline font-bold text-xs border border-transparent hover:border-slate-300 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              className="px-2 py-1 rounded underline font-bold text-xs border border-transparent hover:border-white/20 dark:hover:border-white/20 hover:bg-[#1e2337]/10 dark:hover:bg-[#1e2337]/10 cursor-pointer"
             >
               U
             </button>
-            <div className="h-4 w-px bg-slate-200 dark:bg-white/20 mx-1" />
+            <div className="h-4 w-px bg-white/10 dark:bg-white/20 mx-1" />
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => handleCommand('formatBlock', 'h2')}
               title="Heading 2"
-              className="px-2 py-1 rounded font-bold text-xs border border-transparent hover:border-slate-300 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              className="px-2 py-1 rounded font-bold text-xs border border-transparent hover:border-white/20 dark:hover:border-white/20 hover:bg-[#1e2337]/10 dark:hover:bg-[#1e2337]/10 cursor-pointer"
             >
               H2
             </button>
@@ -143,7 +248,7 @@ export const RichAnnexureEditor = ({ value, onChange, theme = 'dark' }) => {
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => handleCommand('formatBlock', 'h3')}
               title="Heading 3"
-              className="px-2 py-1 rounded font-bold text-xs border border-transparent hover:border-slate-300 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              className="px-2 py-1 rounded font-bold text-xs border border-transparent hover:border-white/20 dark:hover:border-white/20 hover:bg-[#1e2337]/10 dark:hover:bg-[#1e2337]/10 cursor-pointer"
             >
               H3
             </button>
@@ -152,17 +257,17 @@ export const RichAnnexureEditor = ({ value, onChange, theme = 'dark' }) => {
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => handleCommand('formatBlock', 'p')}
               title="Paragraph"
-              className="px-2 py-1 rounded text-xs border border-transparent hover:border-slate-300 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              className="px-2 py-1 rounded text-xs border border-transparent hover:border-white/20 dark:hover:border-white/20 hover:bg-[#1e2337]/10 dark:hover:bg-[#1e2337]/10 cursor-pointer"
             >
               P
             </button>
-            <div className="h-4 w-px bg-slate-200 dark:bg-white/20 mx-1" />
+            <div className="h-4 w-px bg-white/10 dark:bg-white/20 mx-1" />
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => handleCommand('insertUnorderedList')}
               title="Bullet Points / List"
-              className="px-2 py-1 rounded font-bold text-xs border border-transparent hover:border-slate-300 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer flex items-center gap-1"
+              className="px-2 py-1 rounded font-bold text-xs border border-transparent hover:border-white/20 dark:hover:border-white/20 hover:bg-[#1e2337]/10 dark:hover:bg-[#1e2337]/10 cursor-pointer flex items-center gap-1"
             >
               <span>•</span>
               <span>Bullet List</span>
@@ -172,18 +277,18 @@ export const RichAnnexureEditor = ({ value, onChange, theme = 'dark' }) => {
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => handleCommand('insertOrderedList')}
               title="Numbered List"
-              className="px-2 py-1 rounded font-bold text-xs border border-transparent hover:border-slate-300 dark:hover:border-white/20 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer flex items-center gap-1"
+              className="px-2 py-1 rounded font-bold text-xs border border-transparent hover:border-white/20 dark:hover:border-white/20 hover:bg-[#1e2337]/10 dark:hover:bg-[#1e2337]/10 cursor-pointer flex items-center gap-1"
             >
               <span>1.</span>
               <span>Numbered List</span>
             </button>
-            <div className="h-4 w-px bg-slate-200 dark:bg-white/20 mx-1" />
+            <div className="h-4 w-px bg-white/10 dark:bg-white/20 mx-1" />
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => handleCommand('clear')}
               title="Clear Formatting"
-              className="px-2 py-1 rounded text-xs text-rose-500 font-bold hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+              className="px-2 py-1 rounded text-xs text-rose-500 font-bold hover:bg-rose-500/100/15 dark:hover:bg-rose-950/30 cursor-pointer"
             >
               Clear
             </button>
@@ -198,20 +303,35 @@ export const RichAnnexureEditor = ({ value, onChange, theme = 'dark' }) => {
             className={`w-full min-h-[140px] max-h-[280px] overflow-y-auto p-3.5 rounded-xl border text-xs font-normal leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#38b34a] [&_h2]:text-sm [&_h2]:font-bold [&_h2]:mt-2 [&_h2]:mb-1 [&_h3]:text-xs [&_h3]:font-bold [&_h3]:mt-1.5 [&_h3]:mb-1 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-1 [&_p]:my-1 ${
               isDark
                 ? 'bg-[#151722] border-white/10 text-gray-200'
-                : 'bg-white border-slate-200 text-slate-800'
+                : 'bg-[#151722] border-white/10 text-gray-100'
             }`}
           />
-          <p className="text-[10px] text-slate-400 dark:text-gray-400 italic">
+          <p className="text-[10px] text-gray-400 dark:text-gray-400 italic">
             Format your annexure content using bold, headings, and bullet points. This formatted content will be saved against the quotation and rendered above Terms & Conditions.
           </p>
         </div>
       ) : (
-        <div className={`p-2.5 rounded-xl border text-xs font-medium italic ${isDark ? 'bg-[#151722] border-white/5 text-gray-400' : 'bg-white border-slate-200 text-slate-500'}`}>
+        <div className={`p-2.5 rounded-xl border text-xs font-medium italic ${isDark ? 'bg-[#151722] border-white/5 text-gray-400' : 'bg-[#151722] border-white/10 text-gray-400'}`}>
           <span>Annexure content hidden ({value ? value.replace(/<[^>]*>?/gm, '').length : 0} characters stored). Click "Show / Edit Annexure" to expand.</span>
         </div>
       )}
     </div>
   )
+}
+
+export const normalizeService = (srv) => {
+  if (!srv || typeof srv !== 'object') return srv
+  return {
+    ...srv,
+    id: srv.id || srv._id || srv.service_id,
+    name: srv.name || srv.service_name || srv.title || srv.serviceName || srv.service_title || 'General Service',
+    hsn: srv.hsn || srv.hsn_code || srv.hsn_sac || srv.sac || srv.hsnCode || '998314',
+    unit: srv.unit || srv.unit_name || srv.unitType || 'Unit',
+    selling_price: Number(srv.selling_price ?? srv.price ?? srv.standard_rate ?? srv.standardRate ?? srv.rate ?? srv.amount ?? srv.cost ?? 0),
+    category: srv.category || srv.category_name || srv.type || 'Web Development',
+    description: srv.description || srv.service_description || srv.details || srv.desc || '',
+    is_active: srv.is_active !== undefined ? srv.is_active : true,
+  }
 }
 
 export const numberToIndianWords = (num) => {
@@ -252,13 +372,21 @@ export const numberToIndianWords = (num) => {
   return 'INR ' + res.trim() + ' Only'
 }
 
+export const formatDateDisplay = (dateStr) => {
+  if (!dateStr) return 'N/A'
+  try {
+    const d = new Date(dateStr)
+    if (isNaN(d.getTime())) return String(dateStr).split('T')[0]
+    return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+  } catch (_) {
+    return String(dateStr).split('T')[0]
+  }
+}
+
 const countryFlags = {
   IN: '🇮🇳',
   NP: '🇳🇵',
   BT: '🇧🇹',
-  AE: '🇦🇪',
-  US: '🇺🇸',
-  GB: '🇬🇧',
 }
 
 const LEAD_SOURCE_OPTIONS = [
@@ -271,8 +399,38 @@ const LEAD_SOURCE_OPTIONS = [
   'Google Ads',
   'Email Campaign',
   'Exhibition/Event',
-  'Direct Enquiry',
   'Other',
+]
+
+const REFERRED_BY_OPTIONS = [
+  'Direct',
+  'Kathmandu Branch',
+  'Delhi HQ',
+  'Branch Executive',
+  'Partner Agent',
+  'Social Media Campaign',
+  'Employee Referral',
+  'Other',
+]
+
+const SOLD_BY_OPTIONS = [
+  'Admin Sales Team',
+  'Rahul Verma',
+  'Pooja Mehta',
+  'Anil Shrestha',
+  'Sunil Sharma',
+  'Direct Sales',
+  'Self / Online',
+]
+
+const BRANCH_OPTIONS = [
+  'Head Office ( Kolkata)',
+  'Kathmandu Branch',
+  'Bhutan Branch',
+  'Delhi Branch',
+  'Mumbai Branch',
+  'Bangalore Branch',
+  'Online Portal',
 ]
 
 const STATUS_OPTIONS = [
@@ -284,11 +442,11 @@ const STATUS_OPTIONS = [
 ]
 
 const STATUS_STYLES = {
-  'Attended': 'bg-sky-500/15 text-sky-400 border-sky-500/30 ring-sky-500/20',
-  'Quotation Sent': 'bg-amber-500/15 text-amber-400 border-amber-500/30 ring-amber-500/20',
-  'Pursuing to Purchase': 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30 ring-indigo-500/20',
-  'Order Closed': 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30 ring-emerald-500/20',
-  'Not Interested': 'bg-rose-500/15 text-rose-400 border-rose-500/30 ring-rose-500/20',
+  'Attended': 'bg-sky-500/10 text-sky-300 border-sky-500/30 ring-sky-500/20',
+  'Quotation Sent': 'bg-amber-500/10 text-amber-300 border-amber-500/30 ring-amber-500/20',
+  'Pursuing to Purchase': 'bg-indigo-500/10 text-indigo-300 border-indigo-500/30 ring-indigo-500/20',
+  'Order Closed': 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 ring-emerald-500/20',
+  'Not Interested': 'bg-rose-500/10 text-rose-300 border-rose-500/30 ring-rose-500/20',
 }
 
 const STATUS_ICONS = {
@@ -299,9 +457,11 @@ const STATUS_ICONS = {
   'Not Interested': '⏸️',
 }
 
-export default function PartnerGeneralClients() {
-  const { partnerUser: user } = usePartnerAuthStore()
-  const partnerName = user?.name || user?.full_name || user?.partner_id || 'Partner'
+const PartnerGeneralClients = () => {
+  const { partnerUser } = usePartnerAuthStore()
+  const currentPartnerId = partnerUser?.partner_id || ''
+  const currentPartnerName = partnerUser?.partner_name || partnerUser?.organization_name || partnerUser?.name || currentPartnerId || 'Partner'
+  const partnerSoldByTag = currentPartnerId ? `Partner: ${currentPartnerName} (${currentPartnerId})` : currentPartnerName
 
   // Navigation Tab State (Default: show_clients)
   const [activeTab, setActiveTab] = useState('show_clients') // 'show_clients' | 'services' | 'pricing' | 'follow_up' | 'due_payment' | 'payment_report'
@@ -318,8 +478,26 @@ export default function PartnerGeneralClients() {
   const [loadingGenClients, setLoadingGenClients] = useState(false)
   const [genClientSearch, setGenClientSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
+  const [soldByFilter, setSoldByFilter] = useState('all') // 'all' | 'admin' | 'employee' | 'partner'
+  const [sortDir, setSortDir] = useState('desc') // 'desc' | 'asc'
 
-  // Pagination State
+  // Partners & Employees for Generated By (Creator) Search and ID Resolution
+  const [partnersList, setPartnersList] = useState([])
+  const [employeesList, setEmployeesList] = useState([])
+  const partnerMap = useMemo(() => {
+    const map = new Map()
+    if (partnerUser) {
+      if (partnerUser.id !== undefined && partnerUser.id !== null) map.set(String(partnerUser.id), partnerUser)
+      if (partnerUser.partner_id) map.set(String(partnerUser.partner_id).toUpperCase().trim(), partnerUser)
+      if (partnerUser.partner_name) map.set(String(partnerUser.partner_name).toLowerCase().trim(), partnerUser)
+      if (partnerUser.organization_name) map.set(String(partnerUser.organization_name).toLowerCase().trim(), partnerUser)
+    }
+    return map
+  }, [partnerUser])
+
+  const employeeMap = useMemo(() => new Map(), [])
+
+  // Pagination State for Thousands of Clients
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
 
@@ -329,7 +507,8 @@ export default function PartnerGeneralClients() {
   const [showViewClientModal, setShowViewClientModal] = useState(false)
   const [viewingClient, setViewingClient] = useState(null)
   const [editingClientId, setEditingClientId] = useState(null)
-  const [dossierTab, setDossierTab] = useState('profile')
+  const [dossierTab, setDossierTab] = useState('profile') // 'profile' | 'services' | 'sales' | 'quotations'
+  const [copiedClientId, setCopiedClientId] = useState(false)
 
   const initialClientForm = {
     client_name: '',
@@ -343,12 +522,12 @@ export default function PartnerGeneralClients() {
     state: '',
     pin_code: '',
     country_code: 'IN',
-    gst_type: 'Intra-State',
+    gst_type: 'Intra-State', // Intra-State (CGST+SGST) or Inter-State (IGST)
     gstin: '',
-    lead_source: 'Direct Enquiry',
-    referred_by: 'Direct / None',
-    sold_by_name: partnerName,
-    branch_name: 'Head Office (Gurugram)',
+    lead_source: 'Website',
+    referred_by: 'Direct',
+    sold_by_name: partnerSoldByTag,
+    branch_name: 'Head Office ( Kolkata)',
     status: 'Attended',
     next_followup_date: '',
     software_requirements: '',
@@ -356,6 +535,8 @@ export default function PartnerGeneralClients() {
   }
 
   const [clientForm, setClientForm] = useState(initialClientForm)
+  const [serviceDropdownOpen, setServiceDropdownOpen] = useState(false)
+  const [serviceSearchTerm, setServiceSearchTerm] = useState('')
 
   // ============================================================
   // 2. GENERAL SERVICES CATALOG STATE
@@ -363,6 +544,7 @@ export default function PartnerGeneralClients() {
   const [generalServices, setGeneralServices] = useState([])
   const [loadingServices, setLoadingServices] = useState(false)
   const [showAddServiceModal, setShowAddServiceModal] = useState(false)
+  const [showServicesCatalogModal, setShowServicesCatalogModal] = useState(false)
   const [editingServiceId, setEditingServiceId] = useState(null)
   const [serviceCatalogSearch, setServiceCatalogSearch] = useState('')
   const [serviceCategoryFilter, setServiceCategoryFilter] = useState('All')
@@ -383,16 +565,44 @@ export default function PartnerGeneralClients() {
   const [viewingQuotationDoc, setViewingQuotationDoc] = useState(null)
   const [copiedPayLink, setCopiedPayLink] = useState(false)
 
-  // Manual Payment State
-  const [showPaymentModal, setShowPaymentModal] = useState(false)
+  // Generate Tax Invoice Modal State
+  const [showGenerateInvoiceModal, setShowGenerateInvoiceModal] = useState(false)
+  const [invoiceTargetQuotation, setInvoiceTargetQuotation] = useState(null)
+  const [invoiceFormStatus, setInvoiceFormStatus] = useState('Order Closed')
+  const [generatingInvoice, setGeneratingInvoice] = useState(false)
+
+  // Tax Invoice Document Viewer Modal State
+  const [showInvoiceDocModal, setShowInvoiceDocModal] = useState(false)
+  const [viewingInvoiceDoc, setViewingInvoiceDoc] = useState(null)
+
+  // Record Manual Payment Modal State
+  const [showRecordPaymentModal, setShowRecordPaymentModal] = useState(false)
   const [paymentQuotation, setPaymentQuotation] = useState(null)
+  const [recordingPayment, setRecordingPayment] = useState(false)
   const [paymentForm, setPaymentForm] = useState({
-    payment_amount: '',
-    payment_date: new Date().toISOString().substring(0, 10),
-    payment_mode: 'Bank Transfer',
-    transaction_reference: '',
-    remarks: 'Full payment received',
+    amount: '',
+    tds_amount: '',
+    tds_document: null,
+    payment_method: 'Direct Bank Transfer',
+    transaction_id: '',
+    reference_number: '',
+    paid_at: new Date().toISOString().substring(0, 10),
+    notes: 'Payment recorded by Partner against Invoice'
   })
+  const [settlementTarget, setSettlementTarget] = useState(0)
+
+  // Follow-up Modal State for General Clients
+  const [showFollowupModal, setShowFollowupModal] = useState(false)
+  const [followupClient, setFollowupClient] = useState(null)
+  const [followupForm, setFollowupForm] = useState({
+    next_followup_date: '',
+    status: 'Attended',
+    remarks: '',
+  })
+  const [clientFollowupHistory, setClientFollowupHistory] = useState([])
+  const [loadingFollowupHistory, setLoadingFollowupHistory] = useState(false)
+  const [savingFollowup, setSavingFollowup] = useState(false)
+
 
   // ============================================================
   // 3. QUOTATION BUILDER STATE
@@ -400,7 +610,9 @@ export default function PartnerGeneralClients() {
   const [selectedGenClient, setSelectedGenClient] = useState(null)
   const [showQuotationBuilder, setShowQuotationBuilder] = useState(false)
   const [editingQuotationId, setEditingQuotationId] = useState(null)
+  const [sidebarTab, setSidebarTab] = useState('services') // 'services'
   const [sidebarServiceSearch, setSidebarServiceSearch] = useState('')
+  const [sidebarCategoryFilter, setSidebarCategoryFilter] = useState('All')
   const [quotationForm, setQuotationForm] = useState({
     quotation_date: new Date().toISOString().substring(0, 10),
     quotation_number: '',
@@ -417,13 +629,22 @@ export default function PartnerGeneralClients() {
   // ============================================================
   // 4. COUNTRY TAXES & PRICING OVERRIDES STATE
   // ============================================================
-  const [taxes, setTaxes] = useState([
-    { id: 1, country_code: 'IN', country_name: 'India', tax_name: 'GST', tax_rate: 18.0, currency: 'INR', currency_symbol: '₹', tax_id_label: 'GSTIN' },
-    { id: 2, country_code: 'NP', country_name: 'Nepal', tax_name: 'VAT', tax_rate: 13.0, currency: 'NPR', currency_symbol: 'Rs', tax_id_label: 'PAN/VAT No' },
-    { id: 3, country_code: 'BT', country_name: 'Bhutan', tax_name: 'Sales Tax', tax_rate: 7.0, currency: 'BTN', currency_symbol: 'Nu', tax_id_label: 'Tax No' },
-  ])
+  const [taxes, setTaxes] = useState([])
   const [editingTax, setEditingTax] = useState(null)
-  const [taxForm, setTaxForm] = useState({ tax_name: '', tax_rate: '' })
+  const [taxForm, setTaxForm] = useState({ tax_rate: '', tax_name: '' })
+
+  const [products, setProducts] = useState([])
+  const [selectedProduct, setSelectedProduct] = useState(null)
+  const [priceForm, setPriceForm] = useState({
+    country_code: 'NP',
+    currency: 'NPR',
+    processing_fee: '',
+    monthly_subscription: '',
+  })
+
+  // Subscription Clients
+  const [clients, setClients] = useState([])
+  const [loadingClients, setLoadingClients] = useState(false)
 
   // Load Primary Initial Data
   useEffect(() => {
@@ -434,30 +655,47 @@ export default function PartnerGeneralClients() {
   // Lazy Load Secondary Catalogs only when relevant tabs are accessed
   useEffect(() => {
     if (activeTab === 'pricing') {
-      fetchCountryTaxesList()
+      if (taxes.length === 0) fetchCountryTaxesList()
+      if (products.length === 0) fetchProductsList()
+    }
+    if ((activeTab === 'due_payment' || activeTab === 'payment_report') && clients.length === 0) {
+      fetchSubscriptionClientsList()
     }
   }, [activeTab])
+
+  useEffect(() => {
+    if (selectedProduct) {
+      fetchCurrentPriceForCountry(selectedProduct.id, priceForm.country_code)
+    }
+  }, [selectedProduct, priceForm.country_code])
 
   // Fetch General Clients
   const fetchGeneralClientsList = async () => {
     setLoadingGenClients(true)
     try {
-      const res = await getPartnerGeneralClients()
+      const res = await getGeneralClients({
+        sold_by: undefined,
+        sort_dir: sortDir || undefined,
+        search: genClientSearch || undefined
+      })
       const rawData = res.data?.data || res.data?.clients || (Array.isArray(res.data) ? res.data : [])
       setGeneralClients(Array.isArray(rawData) ? rawData : [])
     } catch (err) {
       console.error('Error fetching general clients:', err)
-      setErrorMsg('Failed to load general clients.')
     } finally {
       setLoadingGenClients(false)
     }
   }
 
+  useEffect(() => {
+    fetchGeneralClientsList()
+  }, [soldByFilter, sortDir])
+
   // Fetch General Services with complete normalization
   const fetchGeneralServicesList = async () => {
     setLoadingServices(true)
     try {
-      const res = await getPartnerGeneralServices()
+      const res = await getGeneralServices()
       const rawData = res.data?.data || res.data?.services || (Array.isArray(res.data) ? res.data : [])
       const normalized = (Array.isArray(rawData) ? rawData : []).map(normalizeService)
       setGeneralServices(normalized)
@@ -473,15 +711,68 @@ export default function PartnerGeneralClients() {
     try {
       const res = await getCountryTaxes()
       const result = res.data
-      if (result.success && result.data) {
-        setTaxes(result.data)
+      if (result.success) {
+        setTaxes(result.data || [])
       }
     } catch (err) {
-      console.warn('Could not load dynamic country taxes, using defaults:', err)
+      console.error('Error fetching country taxes:', err)
+    }
+  }
+  // Fetch Products Catalog (Read-only for Partners)
+  const fetchProductsList = async () => {
+    try {
+      const res = await getPartnerProductsPricing(priceForm.country_code || 'IN')
+      const result = res.data
+      if (result?.success && Array.isArray(result.data)) {
+        setProducts(result.data)
+        if (result.data.length > 0 && !selectedProduct) {
+          setSelectedProduct(result.data[0])
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching products catalog:', err)
     }
   }
 
-  // Multi-Select Helpers
+  // Fetch Subscription Clients
+  const fetchSubscriptionClientsList = async () => {
+    setLoadingClients(true)
+    try {
+      const res = await getSubscriptionClients()
+      const result = res.data
+      if (result.success && result.data && result.data.all_clients) {
+        setClients(result.data.all_clients)
+      }
+    } catch (err) {
+      console.error('Error fetching subscription clients:', err)
+    } finally {
+      setLoadingClients(false)
+    }
+  }
+
+  // Fetch Price for selected country product
+  const fetchCurrentPriceForCountry = async (productId, countryCode) => {
+    try {
+      const prod = products.find((p) => Number(p.id) === Number(productId))
+      if (!prod) return
+      const countryOverride = (prod.country_prices || []).find(
+        (cp) => String(cp.country_code).toUpperCase() === String(countryCode).toUpperCase()
+      )
+      const currMap = { IN: 'INR', NP: 'NPR', BT: 'BTN' }
+      setPriceForm((prev) => ({
+        ...prev,
+        currency: countryOverride?.currency || currMap[countryCode] || 'INR',
+        processing_fee: countryOverride?.processing_fee ?? prod.processing_fee ?? '',
+        monthly_subscription: countryOverride?.monthly_subscription ?? prod.monthly_subscription ?? '',
+      }))
+    } catch (err) {
+      console.warn('Could not read country price override:', err)
+    }
+  }
+
+  // ============================================================
+  // MULTI-SELECT CHECKBOX DROPDOWN LOGIC
+  // ============================================================
   const toggleServiceSelection = (serviceName) => {
     setClientForm((prev) => {
       const current = prev.selected_services || []
@@ -510,12 +801,11 @@ export default function PartnerGeneralClients() {
     })
   }
 
-  // Handlers
+  // ============================================================
+  // HANDLERS: GENERAL CLIENT CREATION & EDITING
+  // ============================================================
   const handleOpenAddClientModal = () => {
-    setClientForm({
-      ...initialClientForm,
-      sold_by_name: partnerName,
-    })
+    setClientForm(initialClientForm)
     setShowAddClientModal(true)
   }
 
@@ -525,63 +815,51 @@ export default function PartnerGeneralClients() {
     setErrorMsg(null)
     setMessage(null)
 
-    if (!clientForm.client_name.trim()) {
-      setErrorMsg('Client Name is required.')
-      setLoading(false)
-      return
-    }
-
     const payload = {
       ...clientForm,
-      sold_by_name: clientForm.sold_by_name || partnerName,
       software_requirements: (clientForm.selected_services || []).join(', ') || clientForm.software_requirements,
     }
 
     try {
-      const res = await createPartnerGeneralClient(payload)
-      if (res.data?.success || res.status === 200 || res.status === 201) {
-        // Mirror to Leads table so it reflects in both panels
+      const res = await createGeneralClient(payload)
+      const result = res.data
+      if (result.success) {
+        // Mirror safely to Admin Leads panel
         try {
-          await createPartnerLead({
+          await createAdminLead({
             client_name: payload.client_name,
-            company_name: payload.company_name || payload.client_name,
+            client_email: payload.email,
             client_phone: payload.contact_number,
             client_alternate_phone: payload.alt_contact_number || null,
-            client_email: payload.email || '',
-            address: payload.address || '',
-            city: payload.district || '',
-            state: payload.state || '',
-            pin_code: payload.pin_code || '',
+            company_name: payload.company_name || payload.client_name,
+            address: payload.address,
+            city: payload.district,
+            state: payload.state,
+            pin_code: payload.pin_code,
             country: payload.country_code === 'IN' ? 'India' : (payload.country_code || 'India'),
-            country_code: payload.country_code || 'IN',
             lead_source: payload.lead_source || 'Direct Enquiry',
-            lead_status: 'new',
-            lead_priority: 'medium',
-            category_id: 'general_client',
+            category_id: null,
             category_name: 'General Client',
             product_name: payload.software_requirements || 'General Client Services',
             product_interest: payload.software_requirements || 'General Client Services',
             software_requirements: payload.software_requirements,
-            selected_services: payload.selected_services,
-            gst_type: payload.gst_type,
-            gstin: payload.gstin,
-            expected_close_date: payload.next_followup_date || null,
-            follow_up_date: payload.next_followup_date || null,
-            notes: `[Created from General Client Panel] Deliverables: ${payload.software_requirements || 'None'}`,
+            notes: `General Client: ${payload.software_requirements || 'Services'}`,
+            sold_by: partnerSoldByTag
           })
-        } catch (leadSyncErr) {
-          console.warn('Could not mirror general client into leads:', leadSyncErr)
+        } catch (leadErr) {
+          console.warn('Mirror to admin leads notice:', leadErr)
         }
 
-        setMessage(`✅ General Client "${payload.client_name}" created successfully and reflected in both panels!`)
+        setMessage(`✅ General Client "${result.data.client_name}" created with ID: ${result.data.client_id}`)
         setShowAddClientModal(false)
         setClientForm(initialClientForm)
         fetchGeneralClientsList()
+        setActiveTab('show_clients')
       } else {
-        setErrorMsg(res.data?.message || 'Failed to create general client')
+        setErrorMsg(result.message || 'Failed to create general client')
       }
     } catch (err) {
-      setErrorMsg('Error creating client: ' + (err.response?.data?.message || err.message))
+      setErrorMsg('Error creating general client: ' + (err.response?.data?.message || err.message))
     } finally {
       setLoading(false)
     }
@@ -596,7 +874,7 @@ export default function PartnerGeneralClients() {
     setClientForm({
       client_name: client.client_name || '',
       company_name: client.company_name || '',
-      contact_person: client.contact_person || '',
+      contact_person: client.contact_person || client.client_name || '',
       email: client.email || '',
       contact_number: client.contact_number || '',
       alt_contact_number: client.alt_contact_number || '',
@@ -607,12 +885,12 @@ export default function PartnerGeneralClients() {
       country_code: client.country_code || 'IN',
       gst_type: client.gst_type || 'Intra-State',
       gstin: client.gstin || '',
-      lead_source: client.lead_source || 'Direct Enquiry',
-      referred_by: client.referred_by || 'Direct / None',
-      sold_by_name: client.sold_by_name || client.sold_by || partnerName,
-      branch_name: client.branch_name || 'Head Office (Gurugram)',
+      lead_source: client.lead_source || 'Website',
+      referred_by: client.referred_by || 'Direct',
+      sold_by_name: client.sold_by_name || 'Admin Sales Team',
+      branch_name: client.branch_name || 'Head Office ( Kolkata)',
       status: client.status || 'Attended',
-      next_followup_date: client.next_followup_date ? client.next_followup_date.substring(0, 10) : '',
+      next_followup_date: client.next_followup_date || '',
       software_requirements: client.software_requirements || '',
       selected_services: existingServices,
     })
@@ -622,6 +900,7 @@ export default function PartnerGeneralClients() {
   const handleUpdateGeneralClient = async (e) => {
     e.preventDefault()
     if (!editingClientId) return
+
     setLoading(true)
     setErrorMsg(null)
     setMessage(null)
@@ -632,63 +911,132 @@ export default function PartnerGeneralClients() {
     }
 
     try {
-      const res = await updatePartnerGeneralClient(editingClientId, payload)
-      if (res.data?.success || res.status === 200) {
-        setMessage(`✅ Client "${payload.client_name}" updated successfully!`)
+      const res = await updateGeneralClient(editingClientId, payload)
+      const result = res.data
+      if (result.success) {
+        setMessage(`✅ Client "${clientForm.client_name}" updated successfully!`)
         setShowEditClientModal(false)
+        setEditingClientId(null)
         fetchGeneralClientsList()
       } else {
-        setErrorMsg(res.data?.message || 'Failed to update client')
+        setErrorMsg(result.message || 'Failed to update general client')
       }
     } catch (err) {
-      setErrorMsg('Error updating client: ' + (err.response?.data?.message || err.message))
+      setErrorMsg('Error updating general client: ' + (err.response?.data?.message || err.message))
     } finally {
       setLoading(false)
     }
   }
 
+  // Inline Status Change Handler
   const handleInlineStatusChange = async (client, newStatus) => {
     try {
-      const res = await updatePartnerGeneralClient(client.id, newStatus)
-      if (res.data?.success || res.status === 200) {
-        setMessage(`Status updated to "${newStatus}" for client ${client.client_name}`)
+      const res = await updateGeneralClientStatus(client.id, newStatus)
+      if (res.data?.success) {
+        setMessage(`✅ Status for "${client.client_name}" updated to: ${newStatus}`)
+        // Update local state immediately
         setGeneralClients((prev) =>
           prev.map((c) => (c.id === client.id ? { ...c, status: newStatus } : c))
         )
-      } else {
-        setErrorMsg('Failed to update status')
       }
     } catch (err) {
-      setErrorMsg('Error updating status: ' + (err.response?.data?.message || err.message))
+      setErrorMsg('Failed to update status: ' + (err.response?.data?.message || err.message))
     }
   }
 
+  // Open Follow-up Modal Handler
+  const handleOpenFollowupModal = async (client) => {
+    setFollowupClient(client)
+    setFollowupForm({
+      next_followup_date: client.next_followup_date || new Date().toISOString().substring(0, 10),
+      status: client.status || 'Attended',
+      remarks: '',
+    })
+    setShowFollowupModal(true)
+    setLoadingFollowupHistory(true)
+    try {
+      const res = await getGeneralClientFollowups(client.id)
+      if (res.data?.success) {
+        setClientFollowupHistory(res.data.data || [])
+      } else {
+        setClientFollowupHistory([])
+      }
+    } catch (err) {
+      console.error('Error fetching general client follow-up history:', err)
+      setClientFollowupHistory([])
+    } finally {
+      setLoadingFollowupHistory(false)
+    }
+  }
+
+  // Save Follow-up Handler
+  const handleSaveFollowup = async (e) => {
+    e.preventDefault()
+    if (!followupForm.next_followup_date) {
+      setErrorMsg('Next follow-up date is required.')
+      return
+    }
+    setSavingFollowup(true)
+    setErrorMsg(null)
+    try {
+      const res = await recordGeneralClientFollowup(followupClient.id, followupForm)
+      if (res.data?.success) {
+        setMessage(`✅ Follow-up recorded for "${followupClient.client_name}"!`)
+
+        // Update client in local state immediately
+        setGeneralClients((prev) =>
+          prev.map((c) =>
+            c.id === followupClient.id
+              ? {
+                  ...c,
+                  next_followup_date: followupForm.next_followup_date,
+                  status: followupForm.status,
+                }
+              : c
+          )
+        )
+        // Update active followupClient object
+        setFollowupClient((prev) =>
+          prev
+            ? {
+                ...prev,
+                next_followup_date: followupForm.next_followup_date,
+                status: followupForm.status,
+              }
+            : null
+        )
+
+        // Refresh history table
+        const historyRes = await getGeneralClientFollowups(followupClient.id)
+        if (historyRes.data?.success) {
+          setClientFollowupHistory(historyRes.data.data || [])
+        }
+
+        // Reset remarks
+        setFollowupForm((prev) => ({ ...prev, remarks: '' }))
+      } else {
+        setErrorMsg(res.data?.message || 'Failed to record follow-up.')
+      }
+    } catch (err) {
+      console.error(err)
+      setErrorMsg('Failed to save follow-up: ' + (err.response?.data?.message || err.message))
+    } finally {
+      setSavingFollowup(false)
+    }
+  }
+
+  // View Client Modal Handler
   const handleOpenViewClientModal = (client) => {
     setViewingClient(client)
-    setDossierTab('profile')
     setShowViewClientModal(true)
   }
 
-  const handleDeleteGeneralClient = async (client) => {
-    if (!window.confirm(`Are you sure you want to remove client "${client.client_name}" (${client.client_id})?`)) return
+  // Delete Client Handler
+  const handleDeleteGeneralClient = async () => { setErrorMsg('Partners are not allowed to delete general clients.') }
 
-    setLoading(true)
-    try {
-      const res = await deletePartnerGeneralClient(client.id)
-      if (res.data?.success || res.status === 200) {
-        setMessage(`✅ Client "${client.client_name}" removed.`)
-        fetchGeneralClientsList()
-      } else {
-        setErrorMsg(res.data?.message || 'Failed to delete client.')
-      }
-    } catch (err) {
-      setErrorMsg('Error deleting client: ' + (err.response?.data?.message || err.message))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  // Services Handlers
+  // ============================================================
+  // HANDLERS: GENERAL SERVICES CATALOG
+  // ============================================================
   const handleOpenAddServiceModal = () => {
     setEditingServiceId(null)
     setServiceForm({
@@ -707,107 +1055,36 @@ export default function PartnerGeneralClients() {
     setEditingServiceId(service.id)
     setServiceForm({
       name: service.name || service.service_name || '',
-      hsn: service.hsn || service.hsn_code || '998314',
+      hsn: service.hsn || '998314',
       unit: service.unit || 'Unit',
       selling_price: service.selling_price || service.price || '',
-      category: service.category || 'Web Development',
+      category: service.category || 'General',
       description: service.description || '',
       is_active: service.is_active !== undefined ? service.is_active : true,
     })
     setShowAddServiceModal(true)
   }
 
-  const handleSaveService = async (e) => {
-    e.preventDefault()
-    setLoading(true)
-    setErrorMsg(null)
-    setMessage(null)
+  const handleSaveService = async (e) => { e?.preventDefault?.(); setErrorMsg('Service Catalog is read-only for partners.') }
 
-    try {
-      if (editingServiceId) {
-        const res = await updatePartnerGeneralService(editingServiceId, serviceForm)
-        if (res.data?.success || res.status === 200) {
-          setMessage(`✅ Service "${serviceForm.name}" updated successfully!`)
-          setShowAddServiceModal(false)
-          fetchGeneralServicesList()
-        } else {
-          setErrorMsg(res.data?.message || 'Failed to update service')
-        }
-      } else {
-        const res = await createPartnerGeneralService(serviceForm)
-        if (res.data?.success || res.status === 200 || res.status === 201) {
-          setMessage(`✅ New service "${serviceForm.name}" added to catalog!`)
-          setShowAddServiceModal(false)
-          fetchGeneralServicesList()
-        } else {
-          setErrorMsg(res.data?.message || 'Failed to add service')
-        }
-      }
-    } catch (err) {
-      setErrorMsg('Error saving service: ' + (err.response?.data?.message || err.message))
-    } finally {
-      setLoading(false)
-    }
-  }
+  const handleDeleteService = async () => { setErrorMsg('Service Catalog is read-only for partners.') }
 
-  const handleDeleteService = async (service) => {
-    if (!window.confirm(`Are you sure you want to remove service "${service.name}" from catalog?`)) return
-    setLoading(true)
-    try {
-      const res = await deletePartnerGeneralService(service.id)
-      if (res.data?.success || res.status === 200) {
-        setMessage(`✅ Service "${service.name}" removed from catalog.`)
-        fetchGeneralServicesList()
-      } else {
-        setErrorMsg(res.data?.message || 'Failed to delete service.')
-      }
-    } catch (err) {
-      setErrorMsg('Error deleting service: ' + (err.response?.data?.message || err.message))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  // Taxes Handlers
-  const handleEditTaxClick = (tax) => {
-    setEditingTax(tax)
-    setTaxForm({ tax_name: tax.tax_name, tax_rate: tax.tax_rate })
-  }
-
-  const handleUpdateTax = async (e) => {
-    e.preventDefault()
-    if (!editingTax) return
-    setLoading(true)
-    try {
-      await updateCountryTax(editingTax.id, taxForm)
-      setMessage(`✅ Tax rate for ${editingTax.country_name} updated to ${taxForm.tax_rate}%`)
-      setEditingTax(null)
-      fetchCountryTaxesList()
-    } catch (err) {
-      setErrorMsg('Failed to update tax: ' + (err.response?.data?.message || err.message))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  // Quotation Builder Logic
+  // ============================================================
+  // HANDLERS: QUOTATION BUILDER WITH PRE-SELECTED SERVICES
+  // ============================================================
   const handleOpenQuotationBuilder = (client) => {
     setSelectedGenClient(client)
     setEditingQuotationId(null)
-    setShowQuotationBuilder(true)
-    setActiveTab('show_clients')
-
-    const qDate = new Date().toISOString().substring(0, 10)
-    const randomSuffix = Math.floor(100 + Math.random() * 900)
-    const formattedDate = qDate.replace(/-/g, '')
-    const autoQuotationNum = `AIM-${formattedDate}-${randomSuffix}`
+    const todayStr = new Date().toISOString().substring(0, 10)
+    const dateSeq = new Date().toLocaleDateString('en-GB').replace(/\//g, '')
+    const randSeq = Math.floor(100 + Math.random() * 900)
 
     setQuotationForm({
-      quotation_date: qDate,
-      quotation_number: autoQuotationNum,
+      quotation_date: todayStr,
+      quotation_number: `AIM-${dateSeq}-${randSeq}`,
       po_number: '',
       po_date: '',
-      discount_description: 'Corporate Consideration',
+      discount_description: '',
       payment_terms: '',
       gst_type: client.gst_type || 'Intra-State',
       gstin: client.gstin || '',
@@ -815,172 +1092,153 @@ export default function PartnerGeneralClients() {
       anexture_content: '',
     })
 
+    // Pre-populate quotation items from client's selected services / software requirements!
     const prefilledItems = []
     const rawRequirements = client.software_requirements
       ? client.software_requirements.split(',').map((s) => s.trim()).filter(Boolean)
       : []
 
-    rawRequirements.forEach((reqName, idx) => {
-      const matchedSrv = generalServices.find((s) => s.name.toLowerCase() === reqName.toLowerCase())
-      if (matchedSrv) {
+    rawRequirements.forEach((reqName) => {
+      // Find matching service in generalServices
+      const matchService = generalServices.find(
+        (s) => s.name.toLowerCase() === reqName.toLowerCase() || s.name.toLowerCase().includes(reqName.toLowerCase())
+      )
+
+      // Or find matching product
+      const matchProduct = products.find(
+        (p) => p.name.toLowerCase() === reqName.toLowerCase() || p.name.toLowerCase().includes(reqName.toLowerCase())
+      )
+
+      if (matchService) {
         prefilledItems.push({
-          id: Date.now() + idx,
-          product_id: matchedSrv.id,
-          product_name: matchedSrv.name,
-          hsn: matchedSrv.hsn,
+          product_id: matchService.id,
+          product_name: matchService.name,
+          hsn: matchService.hsn || '998314',
           qty: 1,
-          unit: matchedSrv.unit,
-          selling_price: matchedSrv.selling_price,
+          unit: matchService.unit || 'Unit',
+          selling_price: matchService.selling_price || matchService.price || 0,
           discount_percentage: 0,
-          description: matchedSrv.description || matchedSrv.name,
+          description: matchService.description || `Scope and technical specifications for ${matchService.name}`,
+        })
+      } else if (matchProduct) {
+        prefilledItems.push({
+          product_id: matchProduct.id,
+          product_name: matchProduct.name,
+          hsn: '998314',
+          qty: 1,
+          unit: 'Unit',
+          selling_price: matchProduct.processing_fee || matchProduct.price || 0,
+          discount_percentage: 0,
+          description: matchProduct.description || `Scope and features for ${matchProduct.name}`,
         })
       } else {
         prefilledItems.push({
-          id: Date.now() + idx,
           product_id: null,
           product_name: reqName,
           hsn: '998314',
           qty: 1,
           unit: 'Unit',
-          selling_price: 15000,
+          selling_price: 0,
           discount_percentage: 0,
-          description: `Custom deliverable for ${reqName}`,
+          description: `Custom specifications and scope for ${reqName}`,
         })
       }
     })
 
-    if (prefilledItems.length === 0 && generalServices.length > 0) {
-      const defaultSrv = generalServices[0]
-      prefilledItems.push({
-        id: Date.now(),
-        product_id: defaultSrv.id,
-        product_name: defaultSrv.name,
-        hsn: defaultSrv.hsn,
-        qty: 1,
-        unit: defaultSrv.unit,
-        selling_price: defaultSrv.selling_price,
-        discount_percentage: 0,
-        description: defaultSrv.description || defaultSrv.name,
-      })
-    }
-
     setQuotationItems(prefilledItems)
-  }
-
-  const handleEditQuotation = (quotation, client = null) => {
-    const targetClient = client || quotation.client || selectedGenClient
-    if (targetClient) {
-      setSelectedGenClient(targetClient)
-    }
-    setEditingQuotationId(quotation.id)
-    setShowQuotationDocModal(false)
-    setShowQuotationsListModal(false)
     setShowQuotationBuilder(true)
-    setActiveTab('show_clients')
-
-    setQuotationForm({
-      quotation_date: quotation.quotation_date ? String(quotation.quotation_date).substring(0, 10) : new Date().toISOString().substring(0, 10),
-      quotation_number: quotation.quotation_number || '',
-      po_number: quotation.po_number || '',
-      po_date: quotation.po_date ? String(quotation.po_date).substring(0, 10) : '',
-      discount_description: quotation.discount_description || 'Corporate Consideration',
-      payment_terms: quotation.payment_terms || '',
-      gst_type: quotation.gst_type || (targetClient?.gst_type || 'Intra-State'),
-      gstin: quotation.gstin || (targetClient?.gstin || ''),
-      anexture: quotation.anexture || 'NO',
-      anexture_content: quotation.anexture_content || '',
-    })
-
-    const existingItems = (quotation.items || []).map((it, idx) => ({
-      id: it.id || (Date.now() + idx),
-      product_id: it.product_id || null,
-      product_name: it.product_name || it.title || 'Service Item',
-      hsn: it.hsn || '998314',
-      qty: Number(it.qty || it.quantity || 1),
-      unit: it.unit || 'Unit',
-      selling_price: Number(it.selling_price || it.price || 0),
-      discount_percentage: Number(it.discount_percentage || it.discount || 0),
-      description: it.description || it.details || '',
-    }))
-
-    setQuotationItems(existingItems.length > 0 ? existingItems : [{
-      id: Date.now(),
-      product_id: null,
-      product_name: 'Custom Line Item',
-      hsn: '998314',
-      qty: 1,
-      unit: 'Unit',
-      selling_price: 15000,
-      discount_percentage: 0,
-      description: '',
-    }])
   }
 
-  const handleAddQuotationItemFromCatalog = (service) => {
+  const handleEditQuotation = () => { setErrorMsg('Partners are not allowed to edit quotations.') }
+
+  // Delete Quotation Handler (Locked once invoice is generated)
+  const handleDeleteQuotation = async () => { setErrorMsg('Partners are not allowed to delete quotations.') }
+
+  // Add Service from General Services Catalog to Line Items
+  const handleAddGeneralServiceToQuotation = (service) => {
     const newItem = {
-      id: Date.now() + Math.random(),
       product_id: service.id,
       product_name: service.name,
-      hsn: service.hsn,
+      hsn: service.hsn || '998314',
       qty: 1,
-      unit: service.unit,
-      selling_price: service.selling_price,
+      unit: service.unit || 'Unit',
+      selling_price: service.selling_price || service.price || 0,
       discount_percentage: 0,
-      description: service.description || service.name,
+      description: service.description || `Scope and technical specifications for ${service.name}`,
     }
     setQuotationItems((prev) => [...prev, newItem])
-    setMessage(`Added "${service.name}" to quotation items.`)
-    setTimeout(() => setMessage(null), 3000)
   }
 
-  const handleAddCustomQuotationItem = () => {
+  // Add Product from Catalog to Line Items
+  const handleAddCatalogProductToQuotation = (prod) => {
+    const defaultDesc = prod.name.includes('Website')
+      ? 'Completely corporate looking informative dynamic website pages with customer enquiry form, social media integration, call/email integration, and google map integration. Admin login details.'
+      : `Scope and specifications for ${prod.name}`
+
     const newItem = {
-      id: Date.now() + Math.random(),
-      product_id: null,
-      product_name: '',
+      product_id: prod.id,
+      product_name: prod.name,
       hsn: '998314',
       qty: 1,
       unit: 'Unit',
-      selling_price: 0,
+      selling_price: prod.price !== undefined ? prod.price : prod.processing_fee || 0,
       discount_percentage: 0,
-      description: '',
+      description: prod.description || defaultDesc,
     }
     setQuotationItems((prev) => [...prev, newItem])
   }
 
-  const handleUpdateQuotationItem = (index, field, value) => {
+  const handleAddEmptyItem = () => {
+    setQuotationItems((prev) => [
+      ...prev,
+      {
+        product_id: null,
+        product_name: '',
+        hsn: '998314',
+        qty: 1,
+        unit: 'Unit',
+        selling_price: 0,
+        discount_percentage: 0,
+        description: '',
+      },
+    ])
+  }
+
+  const handleRemoveItem = (index) => {
+    setQuotationItems((prev) => prev.filter((_, idx) => idx !== index))
+  }
+
+  const handleItemChange = (index, field, value) => {
     setQuotationItems((prev) => {
       const updated = [...prev]
-      updated[index] = {
-        ...updated[index],
-        [field]: value,
-      }
+      updated[index] = { ...updated[index], [field]: value }
       return updated
     })
   }
 
-  const handleRemoveQuotationItem = (index) => {
-    setQuotationItems((prev) => prev.filter((_, i) => i !== index))
-  }
-
-  // Totals Computation
-  const quotationFinancials = useMemo(() => {
+  // Calculate Quotation Totals Live
+  const computeQuotationTotals = () => {
     let subtotal = 0
     quotationItems.forEach((item) => {
       const qty = parseFloat(item.qty) || 0
       const price = parseFloat(item.selling_price) || 0
       const disc = parseFloat(item.discount_percentage) || 0
-      const discountedUnitPrice = price * (1 - disc / 100)
-      subtotal += qty * discountedUnitPrice
+      const discPrice = price * (1 - disc / 100)
+      subtotal += qty * discPrice
     })
 
     subtotal = Math.round(subtotal * 100) / 100
 
-    let cgst = 0, sgst = 0, igst = 0, taxTotal = 0
-    const country = selectedGenClient?.country_code || 'IN'
+    const isIndia = (selectedGenClient?.country_code || 'IN') === 'IN'
+    const isIntra = quotationForm.gst_type === 'Intra-State'
 
-    if (country === 'IN') {
-      if (quotationForm.gst_type === 'Intra-State') {
+    let cgst = 0,
+      sgst = 0,
+      igst = 0,
+      taxTotal = 0
+
+    if (isIndia) {
+      if (isIntra) {
         cgst = Math.round(subtotal * 0.09 * 100) / 100
         sgst = Math.round(subtotal * 0.09 * 100) / 100
         taxTotal = cgst + sgst
@@ -993,26 +1251,13 @@ export default function PartnerGeneralClients() {
     }
 
     const grandTotal = Math.round((subtotal + taxTotal) * 100) / 100
-    const amountInWords = numberToIndianWords(grandTotal)
 
-    return {
-      subtotal,
-      cgst,
-      sgst,
-      igst,
-      taxTotal,
-      grandTotal,
-      amountInWords,
-    }
-  }, [quotationItems, quotationForm.gst_type, selectedGenClient])
+    return { subtotal, cgst, sgst, igst, taxTotal, grandTotal }
+  }
 
-  // Save Quotation Handler
-  const handleSaveQuotation = async (shouldSendEmail = false) => {
+  const handleSaveQuotation = async (e, sendImmediately = false) => {
+    if (e) e.preventDefault()
     if (!selectedGenClient) return
-    if (quotationItems.length === 0) {
-      setErrorMsg('Please add at least one line item to the quotation.')
-      return
-    }
 
     if (!quotationForm.payment_terms || !quotationForm.payment_terms.trim()) {
       setErrorMsg('⚠️ Please select or enter Payment Terms for the quotation.')
@@ -1025,103 +1270,105 @@ export default function PartnerGeneralClients() {
 
     const payload = {
       ...quotationForm,
-      subtotal: quotationFinancials.subtotal,
-      tax_amount: quotationFinancials.taxTotal,
-      cgst: quotationFinancials.cgst,
-      sgst: quotationFinancials.sgst,
-      igst: quotationFinancials.igst,
-      grand_total: quotationFinancials.grandTotal,
-      items: quotationItems.map((it) => ({
-        product_id: it.product_id,
-        product_name: it.product_name,
-        hsn: it.hsn,
-        qty: Number(it.qty) || 1,
-        unit: it.unit,
-        selling_price: Number(it.selling_price) || 0,
-        discount_percentage: Number(it.discount_percentage) || 0,
-        description: it.description,
-      })),
+      items: quotationItems,
     }
 
     try {
       let res
       if (editingQuotationId) {
-        res = await updatePartnerQuotation(editingQuotationId, payload)
+        throw new Error('Partners are not allowed to edit quotations.')
       } else {
-        res = await createPartnerQuotation(selectedGenClient.id, payload)
+        res = await createQuotation(selectedGenClient.id, payload)
       }
+      const result = res.data
+      if (result.success) {
+        const quotationData = result.data
+        setMessage(editingQuotationId ? `✅ Quotation "${quotationData.quotation_number}" updated successfully!` : `✅ Quotation "${quotationData.quotation_number}" created successfully!`)
 
-      if (res.data?.success || res.status === 200 || res.status === 201) {
-        const quotationData = res.data?.data || res.data?.quotation || {
-          ...payload,
-          id: editingQuotationId || res.data?.id || Date.now(),
-        }
-
-        let paymentUrl = quotationData.payment_url || ''
-
-        if (shouldSendEmail && quotationData.id) {
-          try {
-            const emailRes = await sendPartnerQuotationEmail(quotationData.id)
-            if (emailRes.data?.payment_url) {
-              paymentUrl = emailRes.data.payment_url
-            }
-            setMessage(editingQuotationId ? '✅ Quotation updated & sent to client!' : `✅ Quotation saved & sent to ${selectedGenClient.email || 'client'} with Razorpay payment link!`)
-          } catch (e) {
-            console.warn('Email sending notice:', e)
-            setMessage(editingQuotationId ? '✅ Quotation updated successfully!' : '✅ Quotation saved successfully!')
-          }
-        } else {
-          setMessage(editingQuotationId ? '✅ Quotation updated successfully!' : '✅ Quotation created successfully!')
-        }
+        let payUrl = `${window.location.origin}/general-quotation-pay.html?uuid=${quotationData.uuid || ('quotation-' + quotationData.id)}`
         setEditingQuotationId(null)
+        if (sendImmediately) {
+          try {
+            const sendRes = await sendQuotation(quotationData.id)
+            if (sendRes?.data?.payment_url) {
+              payUrl = sendRes.data.payment_url
+            }
+          } catch (sendErr) {
+            console.error('Error sending quotation:', sendErr)
+          }
+        }
 
-        handleOpenQuotationDoc(
-          {
-            ...quotationData,
-            payment_url: paymentUrl,
-          },
-          selectedGenClient
-        )
+        // Open Quotation Document Viewer directly without copy-paste requirement!
+        handleOpenQuotationDoc({
+          ...quotationData,
+          items: quotationItems,
+          client: selectedGenClient,
+          payment_url: payUrl,
+          subtotal: totals.subtotal,
+          tax_total: totals.taxTotal,
+          cgst: totals.cgst,
+          sgst: totals.sgst,
+          igst: totals.igst,
+          grand_total: totals.grandTotal,
+        }, selectedGenClient)
 
         setShowQuotationBuilder(false)
         fetchGeneralClientsList()
       } else {
-        setErrorMsg(res.data?.message || 'Failed to save quotation')
+        setErrorMsg(result.message || 'Failed to save quotation')
       }
     } catch (err) {
-      setErrorMsg('Error creating quotation: ' + (err.response?.data?.message || err.message))
+      setErrorMsg('Error saving quotation: ' + (err.response?.data?.message || err.message))
     } finally {
       setLoading(false)
     }
   }
 
-  // Open Document Viewer
-  const handleOpenQuotationDoc = (quotation, client) => {
-    const fullClient = client || selectedGenClient || {}
-    const items = quotation.items || quotationItems || []
+  // Open Full Official Quotation Document Viewer
+  const handleOpenQuotationDoc = (quotation, clientObj = null) => {
+    const client = clientObj || selectedGenClient || viewingClient || quotation.client || {}
+    const items = (quotation.items || []).map((item) => ({
+      product_name: item.product_name || item.name || item.service_name || 'Service Item',
+      hsn: item.hsn || item.hsn_code || '998314',
+      qty: Number(item.qty || item.quantity || 1),
+      unit: item.unit || 'Unit',
+      selling_price: Number(item.selling_price || item.price || item.unit_price || 0),
+      discount_percentage: Number(item.discount_percentage || item.discount || 0),
+      description: item.description || '',
+    }))
 
-    const subtotal = Number(quotation.subtotal || quotationFinancials.subtotal || 0)
-    const cgst = Number(quotation.cgst || quotationFinancials.cgst || 0)
-    const sgst = Number(quotation.sgst || quotationFinancials.sgst || 0)
-    const igst = Number(quotation.igst || quotationFinancials.igst || 0)
-    const grandTotal = Number(quotation.grand_total || quotation.total_amount || quotation.grandTotal || quotationFinancials.grandTotal || 0)
-    const amountInWords = numberToIndianWords(grandTotal)
+    const calcSubtotal = items.reduce((sum, it) => sum + (it.qty * it.selling_price * (1 - it.discount_percentage / 100)), 0)
+    const isIntra = (quotation.gst_type || client.gst_type || 'Intra-State') === 'Intra-State'
+    const isIndia = (client.country_code || 'IN') === 'IN'
+
+    let cgst = 0, sgst = 0, igst = 0, taxTotal = 0
+    if (isIndia) {
+      if (isIntra) {
+        cgst = Math.round(calcSubtotal * 0.09 * 100) / 100
+        sgst = Math.round(calcSubtotal * 0.09 * 100) / 100
+        taxTotal = cgst + sgst
+      } else {
+        igst = Math.round(calcSubtotal * 0.18 * 100) / 100
+        taxTotal = igst
+      }
+    } else {
+      taxTotal = Math.round(calcSubtotal * 0.18 * 100) / 100
+    }
+    const grandTotal = Number(quotation.grand_total || quotation.total_amount) || Math.round((calcSubtotal + taxTotal) * 100) / 100
 
     const targetUuid = quotation.uuid || `quotation-${quotation.id}`
     const payUrl = quotation.payment_url || `${window.location.origin}/general-quotation-pay.html?uuid=${targetUuid}`
 
     setViewingQuotationDoc({
       ...quotation,
-      client: fullClient,
+      client,
       items,
-      subtotal,
-      cgst,
-      sgst,
-      igst,
-      tax_total: (cgst + sgst + igst) || (quotation.tax_total || 0),
+      subtotal: Number(quotation.subtotal) || calcSubtotal,
+      cgst: quotation.cgst !== undefined ? Number(quotation.cgst) : cgst,
+      sgst: quotation.sgst !== undefined ? Number(quotation.sgst) : sgst,
+      igst: quotation.igst !== undefined ? Number(quotation.igst) : igst,
+      tax_total: Number(quotation.tax_total) || taxTotal,
       grand_total: grandTotal,
-      grandTotal,
-      amountInWords,
       payment_url: payUrl,
     })
     setShowQuotationDocModal(true)
@@ -1270,105 +1517,440 @@ export default function PartnerGeneralClients() {
     }
   }
 
-  // View Client Quotations
+  // View Client's Previous Quotations
   const handleViewClientQuotations = async (client) => {
     setSelectedGenClient(client)
     try {
-      const res = await getPartnerGeneralClientById(client.id)
-      const data = res.data?.data || res.data?.client || client
-      const quotes = data.quotations || client.quotations || []
-      setSelectedClientQuotations(quotes)
-      setShowQuotationsListModal(true)
-    } catch (err) {
-      setSelectedClientQuotations(client.quotations || [])
-      setShowQuotationsListModal(true)
-    }
-  }
-
-  // Send Single Quotation Email from List
-  const handleSendSingleQuotationEmail = async (quotation) => {
-    setLoading(true)
-    try {
-      const res = await sendPartnerQuotationEmail(quotation.id)
-      if (res.data?.success || res.status === 200) {
-        setMessage(`✅ Email and Razorpay payment link sent to client for Quotation #${quotation.quotation_number}`)
-      } else {
-        setErrorMsg(res.data?.message || 'Failed to send email.')
+      const res = await getGeneralClientById(client.id)
+      const result = res.data
+      if (result.success && result.data) {
+        setSelectedClientQuotations(result.data.quotations || [])
+        setShowQuotationsListModal(true)
       }
     } catch (err) {
-      setErrorMsg('Error sending email: ' + (err.response?.data?.message || err.message))
-    } finally {
-      setLoading(false)
+      console.error('Error fetching client quotations:', err)
     }
   }
 
-  // Open Record Manual Payment Modal
-  const handleOpenPaymentModal = (quotation) => {
-    setPaymentQuotation(quotation)
-    setPaymentForm({
-      payment_amount: quotation.grand_total || quotation.total_amount || '',
-      payment_date: new Date().toISOString().substring(0, 10),
-      payment_mode: 'Bank Transfer',
-      transaction_reference: '',
-      remarks: 'Full payment received',
-    })
-    setShowPaymentModal(true)
+  // Generate Tax Invoice Handlers
+  const handleOpenGenerateInvoiceModal = (quotation, clientObj = null) => {
+    if (clientObj) setSelectedGenClient(clientObj)
+    setInvoiceTargetQuotation(quotation)
+    setInvoiceFormStatus('Order Closed')
+    setShowGenerateInvoiceModal(true)
   }
 
-  const handleRecordPayment = async (e) => {
+  const handleGenerateInvoiceSubmit = async (e) => {
     e.preventDefault()
-    if (!paymentQuotation) return
-    setLoading(true)
+    if (!invoiceTargetQuotation?.id) return
+    setGeneratingInvoice(true)
+    setErrorMsg(null)
+    setMessage(null)
     try {
-      const res = await recordPartnerQuotationPayment(paymentQuotation.id, paymentForm)
-      if (res.data?.success || res.status === 200) {
-        setMessage(`✅ Payment of ₹${paymentForm.payment_amount} recorded successfully for Quotation #${paymentQuotation.quotation_number}`)
-        setShowPaymentModal(false)
+      const res = await generateQuotationInvoice(invoiceTargetQuotation.id, {
+        status: invoiceFormStatus || 'Order Closed'
+      })
+      if (res?.data?.success) {
+        setMessage(`🎉 Official Tax Invoice (${res.data.invoice_number || 'AIM-...'}) generated! Status set to Order Closed.`)
+        setShowGenerateInvoiceModal(false)
+        const targetId = selectedGenClient?.id || selectedGenClient?.rawId
+        if (targetId) {
+          try {
+            const listRes = await getClientQuotations(targetId)
+            if (listRes?.data?.success && Array.isArray(listRes.data.data)) {
+              setSelectedClientQuotations(listRes.data.data)
+            }
+          } catch (_) {}
+        }
         fetchGeneralClientsList()
       } else {
-        setErrorMsg(res.data?.message || 'Failed to record payment.')
+        setErrorMsg(res?.data?.message || 'Failed to generate invoice')
       }
     } catch (err) {
-      setErrorMsg('Error recording payment: ' + (err.response?.data?.message || err.message))
+      console.error('Error generating invoice:', err)
+      setErrorMsg(err.response?.data?.message || 'Error generating invoice')
     } finally {
-      setLoading(false)
+      setGeneratingInvoice(false)
     }
   }
 
-  // Filtered Clients Computation
+  // Open Invoice Document Viewer Modal
+  const handleOpenInvoiceDoc = (quotation, clientObj = null) => {
+    if (clientObj) setSelectedGenClient(clientObj)
+    setViewingInvoiceDoc({
+      ...quotation,
+      client: clientObj || quotation.client || selectedGenClient
+    })
+    setShowInvoiceDocModal(true)
+  }
+
+  // Print Invoice Document Function (High Fidelity matching Proforma Invoice, no browser header/footer)
+  const handlePrintInvoice = () => {
+    const printElement = document.getElementById('users-invoice-document-paper')
+    if (!printElement) {
+      window.print()
+      return
+    }
+
+    const iframe = document.createElement('iframe')
+    iframe.style.position = 'fixed'
+    iframe.style.right = '0'
+    iframe.style.bottom = '0'
+    iframe.style.width = '0px'
+    iframe.style.height = '0px'
+    iframe.style.border = '0px'
+    iframe.setAttribute('title', 'Tax Invoice Print Preview')
+    document.body.appendChild(iframe)
+
+    const doc = iframe.contentWindow.document
+    
+    // Copy all style sheets and stylesheets from the main document to ensure exact Tailwind rendering
+    const headElements = Array.from(document.querySelectorAll('link[rel="stylesheet"], style'))
+      .map(node => node.outerHTML)
+      .join('\n')
+
+    doc.open()
+    doc.write(`
+      <!DOCTYPE html>
+      <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <title></title>
+          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+          ${headElements}
+          <style>
+            @page {
+              size: A4 portrait;
+              margin: 0 !important;
+            }
+            * {
+              -webkit-print-color-adjust: exact !important;
+              print-color-adjust: exact !important;
+              color-adjust: exact !important;
+              box-sizing: border-box;
+            }
+            html, body {
+              margin: 0 !important;
+              padding: 0 !important;
+              background-color: #ffffff !important;
+              background: #ffffff !important;
+              font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+              color: #0f172a !important;
+              width: 100% !important;
+            }
+            #users-invoice-document-paper {
+              box-shadow: none !important;
+              border: none !important;
+              padding: 6mm 10mm !important;
+              margin: 0 auto !important;
+              width: 100% !important;
+              max-width: 100% !important;
+            }
+            #users-invoice-document-paper.space-y-3 > * + *,
+            #users-invoice-document-paper.space-y-4 > * + *,
+            #users-invoice-document-paper > div + div {
+              margin-top: 12px !important;
+            }
+            .invoice-terms-signature,
+            .invoice-signature-block,
+            .invoice-financials-block {
+              page-break-inside: avoid !important;
+              break-inside: avoid !important;
+            }
+            table {
+              border-collapse: collapse !important;
+              width: 100% !important;
+            }
+            tr {
+              page-break-inside: avoid !important;
+              break-inside: avoid !important;
+            }
+          </style>
+        </head>
+        <body>
+          ${printElement.outerHTML}
+        </body>
+      </html>
+    `)
+    doc.close()
+
+    setTimeout(() => {
+      try {
+        iframe.contentWindow.focus()
+        iframe.contentWindow.print()
+      } catch (err) {
+        console.error('Print error:', err)
+      } finally {
+        setTimeout(() => {
+          try {
+            if (document.body.contains(iframe)) document.body.removeChild(iframe)
+          } catch (_) {}
+        }, 1500)
+      }
+    }, 500)
+  }
+
+  // Record Manual Payment Handlers (with Partial Payment & Dynamic TDS Support)
+  const getPaymentTds = (p) => {
+    if (!p) return 0
+    if (p.tds_amount !== undefined && p.tds_amount !== null && Number(p.tds_amount) > 0) return Number(p.tds_amount)
+    if (p.computed_tds_amount !== undefined && p.computed_tds_amount !== null && Number(p.computed_tds_amount) > 0) return Number(p.computed_tds_amount)
+    if (p.notes) {
+      try {
+        const parsed = typeof p.notes === 'string' ? JSON.parse(p.notes) : p.notes
+        if (parsed && parsed.tds_amount !== undefined && parsed.tds_amount !== null && Number(parsed.tds_amount) > 0) {
+          return Number(parsed.tds_amount)
+        }
+      } catch (_) {}
+    }
+    return Number(p.tds_amount || 0)
+  }
+
+  const getPaymentTdsDoc = (p) => {
+    if (!p) return null
+    if (p.tds_document) return p.tds_document
+    if (p.computed_tds_document) return p.computed_tds_document
+    if (p.notes) {
+      try {
+        const parsed = typeof p.notes === 'string' ? JSON.parse(p.notes) : p.notes
+        if (parsed && parsed.tds_document) return parsed.tds_document
+      } catch (_) {}
+    }
+    return null
+  }
+
+  const getTdsDocUrl = (filePath) => {
+    if (!filePath) return ''
+    if (filePath.startsWith('http://') || filePath.startsWith('https://')) return filePath
+    const base = PARTNER_API || import.meta.env.VITE_API_BASE_URL || 'https://api.nexgn.in/api'
+    const host = base.replace(/\/api\/?$/, '')
+    return `${host}/${filePath.replace(/^\//, '')}`
+  }
+
+  const getPaymentRefNo = (p) => {
+    let ref = ''
+    if (p.notes && typeof p.notes === 'string') {
+      try {
+        const parsed = JSON.parse(p.notes)
+        ref = parsed.reference_number || ''
+      } catch (_) {}
+    }
+    if (!ref && p.reference_number) ref = p.reference_number
+    // Also check razorpay_payment_id — backend stores MANUAL-XXXXXXXX there when no ref is entered
+    if (!ref && p.razorpay_payment_id) ref = p.razorpay_payment_id
+    if (ref && (ref.startsWith('MANUAL-') || ref.startsWith('OFFLINE_') || ref === 'MANUAL_ENTRY')) {
+      return '—'
+    }
+    return ref || '—'
+  }
+
+  const getPaymentNotes = (p) => {
+    let note = ''
+    if (p.notes && typeof p.notes === 'string') {
+      try {
+        const parsed = JSON.parse(p.notes)
+        note = parsed.notes || ''
+      } catch (_) {
+        note = p.notes
+      }
+    } else if (p.notes) {
+      note = String(p.notes)
+    }
+    if (note === 'Payment recorded by Partner against Invoice' || note === 'Manual payment recorded by Admin') {
+      return '—'
+    }
+    return note || '—'
+  }
+
+  const handleOpenRecordPayment = (quotation, clientObj = null) => {
+    if (clientObj) setSelectedGenClient(clientObj)
+    setPaymentQuotation(quotation)
+
+    // Calculate total amount & sum of previous payments + TDS
+    const totalAmt = Number(quotation.total_amount || quotation.grand_total || quotation.amount || 0)
+    const paymentsList = Array.isArray(quotation.payments) ? quotation.payments : []
+    const totalSettled = paymentsList.reduce((sum, p) => sum + Number(p.amount || 0) + getPaymentTds(p), 0)
+    const dueAmount = Math.max(0, totalAmt - totalSettled)
+
+    setPaymentForm({
+      amount: '0',
+      tds_amount: '',
+      tds_document: null,
+      payment_method: 'Direct Bank Transfer',
+      transaction_id: '',
+      reference_number: '',
+      paid_at: new Date().toISOString().substring(0, 10),
+      notes: 'Payment recorded by Partner against Invoice'
+    })
+    setSettlementTarget(0)
+    setShowRecordPaymentModal(true)
+  }
+
+  const handleReceivedAmountChange = (newReceivedStr) => {
+    const newReceived = parseFloat(newReceivedStr) || 0
+    const currentTds = parseFloat(paymentForm.tds_amount) || 0
+    const newTarget = newReceived + currentTds
+    setSettlementTarget(newTarget)
+    setPaymentForm(prev => ({
+      ...prev,
+      amount: newReceivedStr
+    }))
+  }
+
+  const handleTdsChange = (newTdsStr) => {
+    const newTds = parseFloat(newTdsStr) || 0
+    const currentReceived = parseFloat(paymentForm.amount) || 0
+    let target = settlementTarget
+    if (target <= 0 && currentReceived > 0) {
+      target = currentReceived + (parseFloat(paymentForm.tds_amount) || 0)
+    }
+    if (newTds > target) {
+      target = newTds
+      setSettlementTarget(target)
+    }
+    const newReceived = Math.max(0, target - newTds)
+    setPaymentForm(prev => ({
+      ...prev,
+      tds_amount: newTdsStr,
+      amount: newReceived > 0 ? Number(newReceived.toFixed(2)) : (newReceived === 0 && newTds > 0 ? 0 : '')
+    }))
+  }
+
+  const handleRecordPaymentSubmit = async (e) => {
+    e.preventDefault()
+    if (!paymentQuotation?.id) return
+
+    const recAmt = parseFloat(paymentForm.amount) || 0
+    const tdsAmt = parseFloat(paymentForm.tds_amount) || 0
+    if ((recAmt + tdsAmt) <= 0) {
+      setErrorMsg('Please enter a valid Received Amount or TDS Amount')
+      return
+    }
+
+    setRecordingPayment(true)
+    setErrorMsg(null)
+    setMessage(null)
+    try {
+      const fd = new FormData()
+      fd.append('amount', recAmt)
+      fd.append('tds_amount', tdsAmt)
+      if (paymentForm.tds_document instanceof File) {
+        fd.append('tds_document', paymentForm.tds_document)
+      }
+      fd.append('payment_method', paymentForm.payment_method || 'Direct Bank Transfer')
+      fd.append('transaction_id', paymentForm.transaction_id || '')
+      fd.append('reference_number', paymentForm.reference_number || '')
+      fd.append('paid_at', paymentForm.paid_at || new Date().toISOString().substring(0, 10))
+      fd.append('notes', paymentForm.notes || 'Payment recorded by Partner against Invoice')
+
+      const res = await recordQuotationPayment(paymentQuotation.id, fd)
+      if (res?.data?.success) {
+        setMessage('🎉 Payment recorded successfully against invoice!')
+        setShowRecordPaymentModal(false)
+        const targetId = selectedGenClient?.id || selectedGenClient?.rawId
+        if (targetId) {
+          try {
+            const listRes = await getClientQuotations(targetId)
+            if (listRes?.data?.success && Array.isArray(listRes.data.data)) {
+              setSelectedClientQuotations(listRes.data.data)
+            }
+          } catch (_) {}
+        }
+        fetchGeneralClientsList()
+      } else {
+        setErrorMsg(res?.data?.message || 'Failed to record payment')
+      }
+    } catch (err) {
+      console.error('Error recording payment:', err)
+      setErrorMsg(err.response?.data?.message || 'Error recording payment')
+    } finally {
+      setRecordingPayment(false)
+    }
+  }
+
+  // Country Taxes & Overrides Handlers
+  const handleEditTaxClick = (tax) => {
+    setEditingTax(tax)
+    setTaxForm({ tax_rate: tax.tax_rate, tax_name: tax.tax_name })
+  }
+
+  const handleUpdateTax = async (e) => { e?.preventDefault?.(); setErrorMsg('Country Taxes are read-only for partners.') }
+
+  const handleSetCountryPrice = async (e) => { e?.preventDefault?.(); setErrorMsg('Product Pricing is read-only for partners.') }
+
+  const totals = computeQuotationTotals()
+
+  // Reset pagination when search or status filter changes
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [genClientSearch, statusFilter])
+
+  // General Clients filtered list with useMemo for high-performance with thousands of records
   const filteredGeneralClients = useMemo(() => {
+    const q = genClientSearch.trim().toLowerCase()
     return generalClients.filter((c) => {
-      const matchesStatus = statusFilter === 'All' || c.status === statusFilter
+      const creator = resolveClientCreator(c, partnerMap, employeeMap)
+      const creatorName = (creator.name || '').toLowerCase()
+      const employeeId = (creator.employeeId || c.employee_id || '').toLowerCase()
+      const partnerId = (creator.partnerId || c.partner_id || '').toLowerCase()
+      const rawSoldBy = String(c.sold_by || '').toLowerCase()
+      const soldByName = String(c.sold_by_name || '').toLowerCase()
 
-      if (!matchesStatus) return false
-      if (!genClientSearch.trim()) return true
-
-      const q = genClientSearch.toLowerCase()
       const matchesSearch =
+        !q ||
+        // 1. Client basic details
         (c.client_name && c.client_name.toLowerCase().includes(q)) ||
         (c.client_id && c.client_id.toLowerCase().includes(q)) ||
         (c.company_name && c.company_name.toLowerCase().includes(q)) ||
+        (c.contact_person && c.contact_person.toLowerCase().includes(q)) ||
         (c.email && c.email.toLowerCase().includes(q)) ||
         (c.state && c.state.toLowerCase().includes(q)) ||
         (c.district && c.district.toLowerCase().includes(q)) ||
-        (c.sold_by_name && c.sold_by_name.toLowerCase().includes(q)) ||
+        (c.contact_number && c.contact_number.toLowerCase().includes(q)) ||
+        (c.alt_contact_number && c.alt_contact_number.toLowerCase().includes(q)) ||
         (c.branch_name && c.branch_name.toLowerCase().includes(q)) ||
         (c.software_requirements && c.software_requirements.toLowerCase().includes(q)) ||
-        (c.contact_number && c.contact_number.toLowerCase().includes(q))
+        (c.lead_source && c.lead_source.toLowerCase().includes(q)) ||
+        (c.referred_by && c.referred_by.toLowerCase().includes(q)) ||
 
-      return matchesSearch
+        // 2. Generated By: Creator Name (Admin name / Partner name / Employee name)
+        creatorName.includes(q) ||
+        soldByName.includes(q) ||
+        rawSoldBy.includes(q) ||
+
+        // 3. Generated By: Employee ID (if employee, e.g. AIM...)
+        (employeeId && employeeId.includes(q)) ||
+
+        // 4. Generated By: Partner ID (if partner, e.g. PIDIN...)
+        (partnerId && partnerId.includes(q)) ||
+
+        // 5. Creator Type match
+        (creator.type && creator.type.toLowerCase() === q) ||
+        (q === 'admin' && (creator.type === 'admin' || !c.sold_by || rawSoldBy.includes('admin') || creatorName.includes('admin') || creatorName.includes('sabyasachi') || creatorName.includes('bapinmoy'))) ||
+        (q === 'employee' && (creator.type === 'employee' || rawSoldBy.includes('aim') || rawSoldBy.includes('employee'))) ||
+        (q === 'partner' && (creator.type === 'partner' || rawSoldBy.includes('pid') || rawSoldBy.includes('partner')))
+
+      const matchesStatus = statusFilter === 'All' || c.status === statusFilter
+
+      return matchesSearch && matchesStatus
     })
-  }, [generalClients, statusFilter, genClientSearch])
+  }, [generalClients, genClientSearch, statusFilter, partnerMap, employeeMap])
 
-  // Pagination Logic
+  const hasActiveGenClientFilters = Boolean(
+    genClientSearch.trim() ||
+    (statusFilter && statusFilter !== 'All') ||
+    (soldByFilter && soldByFilter !== 'all')
+  )
+
+  // Paginated general clients slice
   const totalClientsCount = filteredGeneralClients.length
   const totalPages = Math.max(1, Math.ceil(totalClientsCount / pageSize))
-
   const paginatedGeneralClients = useMemo(() => {
     const startIdx = (currentPage - 1) * pageSize
     return filteredGeneralClients.slice(startIdx, startIdx + pageSize)
   }, [filteredGeneralClients, currentPage, pageSize])
 
+  // Format Date Helper
   const formatDateDisplay = (dateStr) => {
     if (!dateStr) return 'N/A'
     try {
@@ -1386,11 +1968,11 @@ export default function PartnerGeneralClients() {
         <title>General Clients | Partner Portal</title>
       </Helmet>
 
-      <div className="space-y-6 select-none text-gray-300 animate-fade-in font-sans pb-16">
+      <div className="space-y-6 select-none text-gray-200 animate-fade-in font-sans">
         {/* Page Header */}
-        <div className="relative flex flex-col md:flex-row md:items-center justify-between pb-3 gap-3 min-h-[48px] border-b border-white/5">
+        <div className="relative flex flex-col md:flex-row md:items-center justify-between pb-3 gap-3 min-h-[48px]">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight flex items-center gap-2">
+            <h1 className="text-3xl font-black text-white tracking-tight flex items-center gap-2">
               <span>General Clients Directory</span>
             </h1>
             <p className="text-xs text-gray-400 font-semibold mt-1">
@@ -1399,25 +1981,18 @@ export default function PartnerGeneralClients() {
           </div>
 
           <div className="text-center md:absolute md:left-1/2 md:-translate-x-1/2 mt-1 md:mt-0">
-            <h2 className="text-base font-extrabold text-white">AIM Digitalise pvt. ltd.</h2>
+            <h2 className="text-lg font-extrabold text-white">AIM Digitalise pvt. ltd.</h2>
             <p className="text-xs font-bold text-gray-400">Financial Year: 2026-2027</p>
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              onClick={handleOpenAddServiceModal}
-              className="px-3.5 py-2 border border-purple-500/30 bg-purple-500/10 hover:bg-purple-500/20 rounded-xl text-xs font-bold text-purple-300 shadow-sm flex items-center gap-1.5 transition-all cursor-pointer"
-            >
-              <span>📦</span>
-              <span>+ Add Service Entry</span>
-            </button>
 
             <button
               onClick={() => {
                 fetchGeneralClientsList()
                 fetchGeneralServicesList()
               }}
-              className="px-4 py-2 border border-white/10 bg-[#1a1d2b] hover:bg-[#22273a] rounded-xl text-xs font-bold text-gray-200 shadow-sm flex items-center gap-1.5 transition-all cursor-pointer"
+              className="px-4 py-2 border border-white/10 bg-[#151722] hover:bg-[#1e2337]/5 rounded-xl text-xs font-bold text-gray-200 shadow-sm flex items-center gap-1.5 transition-all cursor-pointer"
             >
               <span>🔄</span>
               <span>Refresh</span>
@@ -1427,26 +2002,26 @@ export default function PartnerGeneralClients() {
 
         {/* Global Alert Banners */}
         {message && (
-          <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-bold flex items-center justify-between shadow-sm animate-fade-in">
+          <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-bold flex items-center justify-between shadow-sm animate-fade-in">
             <span>{message}</span>
-            <button onClick={() => setMessage(null)} className="text-emerald-400 hover:text-white font-extrabold text-sm cursor-pointer">
+            <button onClick={() => setMessage(null)} className="text-emerald-400 hover:text-emerald-200 font-extrabold text-sm">
               ✕
             </button>
           </div>
         )}
 
         {errorMsg && (
-          <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-bold flex items-center justify-between shadow-sm animate-fade-in">
+          <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-bold flex items-center justify-between shadow-sm animate-fade-in">
             <span>{errorMsg}</span>
-            <button onClick={() => setErrorMsg(null)} className="text-rose-400 hover:text-white font-extrabold text-sm cursor-pointer">
+            <button onClick={() => setErrorMsg(null)} className="text-rose-400 hover:text-rose-200 font-extrabold text-sm">
               ✕
             </button>
           </div>
         )}
 
-        {/* Main Card Container with Partner Portal Dark Theme */}
-        <div className="bg-[#151722] rounded-3xl border border-white/5 shadow-2xl p-6">
-          {/* Top Tabs Switcher */}
+        {/* Main Card Container */}
+        <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-md p-6">
+          {/* Top Tabs Switcher (Quick Actions removed as requested) */}
           <div className="flex flex-wrap items-center gap-1 border-b border-white/10 pb-3 mb-6">
             {/* 1. Show Clients Tab */}
             <button
@@ -1454,11 +2029,10 @@ export default function PartnerGeneralClients() {
                 setActiveTab('show_clients')
                 setShowQuotationBuilder(false)
               }}
-              className={`px-5 py-2.5 rounded-t-xl text-xs font-black transition-all cursor-pointer border-t-2 ${
-                activeTab === 'show_clients'
-                  ? 'bg-[#1e2337] border-[#38b34a] text-[#38b34a] -mb-[13px] z-10 shadow-md'
-                  : 'bg-[#1a1d2b]/60 hover:bg-[#1a1d2b] text-gray-400 border-transparent hover:text-white'
-              }`}
+              className={`px-5 py-2.5 rounded-t-xl text-xs font-black transition-all cursor-pointer border-t-2 ${activeTab === 'show_clients'
+                ? 'bg-[#151722] border-[#38b34a] text-[#38b34a] -mb-[13px] z-10 shadow-sm'
+                : 'bg-[#1a1e2d] hover:bg-[#1e2337]/10 text-gray-400 border-transparent'
+                }`}
             >
               👥 Show Clients ({generalClients.length})
             </button>
@@ -1469,77 +2043,72 @@ export default function PartnerGeneralClients() {
                 setActiveTab('services')
                 setShowQuotationBuilder(false)
               }}
-              className={`px-5 py-2.5 rounded-t-xl text-xs font-black transition-all cursor-pointer border-t-2 ${
-                activeTab === 'services'
-                  ? 'bg-[#1e2337] border-[#38b34a] text-[#38b34a] -mb-[13px] z-10 shadow-md'
-                  : 'bg-[#1a1d2b]/60 hover:bg-[#1a1d2b] text-gray-400 border-transparent hover:text-white'
-              }`}
+              className={`px-5 py-2.5 rounded-t-xl text-xs font-black transition-all cursor-pointer border-t-2 ${activeTab === 'services'
+                ? 'bg-[#151722] border-[#38b34a] text-[#38b34a] -mb-[13px] z-10 shadow-sm'
+                : 'bg-[#1a1e2d] hover:bg-[#1e2337]/10 text-gray-400 border-transparent'
+                }`}
             >
               📦 Service Catalog ({generalServices.length})
             </button>
 
-            {/* 3. Country Taxes Tab */}
+            {/* 4. Country Taxes Tab */}
             <button
               onClick={() => {
                 setActiveTab('pricing')
                 setShowQuotationBuilder(false)
               }}
-              className={`px-5 py-2.5 rounded-t-xl text-xs font-black transition-all cursor-pointer border-t-2 ${
-                activeTab === 'pricing'
-                  ? 'bg-[#1e2337] border-[#38b34a] text-[#38b34a] -mb-[13px] z-10 shadow-md'
-                  : 'bg-[#1a1d2b]/60 hover:bg-[#1a1d2b] text-gray-400 border-transparent hover:text-white'
-              }`}
+              className={`px-5 py-2.5 rounded-t-xl text-xs font-black transition-all cursor-pointer border-t-2 ${activeTab === 'pricing'
+                ? 'bg-[#151722] border-[#38b34a] text-[#38b34a] -mb-[13px] z-10 shadow-sm'
+                : 'bg-[#1a1e2d] hover:bg-[#1e2337]/10 text-gray-400 border-transparent'
+                }`}
             >
               🌐 Country Taxes & Pricing
             </button>
 
-            {/* 4. Follow Up Tab */}
+            {/* 5. Follow Up Tab */}
             <button
               onClick={() => {
                 setActiveTab('follow_up')
                 setShowQuotationBuilder(false)
               }}
-              className={`px-5 py-2.5 rounded-t-xl text-xs font-black transition-all cursor-pointer border-t-2 ${
-                activeTab === 'follow_up'
-                  ? 'bg-[#1e2337] border-[#38b34a] text-[#38b34a] -mb-[13px] z-10 shadow-md'
-                  : 'bg-[#1a1d2b]/60 hover:bg-[#1a1d2b] text-gray-400 border-transparent hover:text-white'
-              }`}
+              className={`px-5 py-2.5 rounded-t-xl text-xs font-black transition-all cursor-pointer border-t-2 ${activeTab === 'follow_up'
+                ? 'bg-[#151722] border-[#38b34a] text-[#38b34a] -mb-[13px] z-10 shadow-sm'
+                : 'bg-[#1a1e2d] hover:bg-[#1e2337]/10 text-gray-400 border-transparent'
+                }`}
             >
               📞 Follow Up Schedule
             </button>
 
-            {/* 5. Due Payment Tab */}
+            {/* 6. Due Payment Tab */}
             <button
               onClick={() => {
                 setActiveTab('due_payment')
                 setShowQuotationBuilder(false)
               }}
-              className={`px-5 py-2.5 rounded-t-xl text-xs font-black transition-all cursor-pointer border-t-2 ${
-                activeTab === 'due_payment'
-                  ? 'bg-[#1e2337] border-[#38b34a] text-[#38b34a] -mb-[13px] z-10 shadow-md'
-                  : 'bg-[#1a1d2b]/60 hover:bg-[#1a1d2b] text-gray-400 border-transparent hover:text-white'
-              }`}
+              className={`px-5 py-2.5 rounded-t-xl text-xs font-black transition-all cursor-pointer border-t-2 ${activeTab === 'due_payment'
+                ? 'bg-[#151722] border-[#38b34a] text-[#38b34a] -mb-[13px] z-10 shadow-sm'
+                : 'bg-[#1a1e2d] hover:bg-[#1e2337]/10 text-gray-400 border-transparent'
+                }`}
             >
               ⚠️ Due Payment
             </button>
 
-            {/* 6. Payment Report Tab */}
+            {/* 7. Payment Report Tab */}
             <button
               onClick={() => {
                 setActiveTab('payment_report')
                 setShowQuotationBuilder(false)
               }}
-              className={`px-5 py-2.5 rounded-t-xl text-xs font-black transition-all cursor-pointer border-t-2 ${
-                activeTab === 'payment_report'
-                  ? 'bg-[#1e2337] border-[#38b34a] text-[#38b34a] -mb-[13px] z-10 shadow-md'
-                  : 'bg-[#1a1d2b]/60 hover:bg-[#1a1d2b] text-gray-400 border-transparent hover:text-white'
-              }`}
+              className={`px-5 py-2.5 rounded-t-xl text-xs font-black transition-all cursor-pointer border-t-2 ${activeTab === 'payment_report'
+                ? 'bg-[#151722] border-[#38b34a] text-[#38b34a] -mb-[13px] z-10 shadow-sm'
+                : 'bg-[#1a1e2d] hover:bg-[#1e2337]/10 text-gray-400 border-transparent'
+                }`}
             >
               📑 Payment Report
             </button>
           </div>
 
-          {/* TAB 1: SHOW CLIENTS */}
+          {/* TAB 1: SHOW CLIENTS (Main General Clients Directory with Exact Excel Structure) */}
           {activeTab === 'show_clients' && (
             <div>
               {!showQuotationBuilder ? (
@@ -1547,7 +2116,7 @@ export default function PartnerGeneralClients() {
                   {/* Action Bar & Stats Summary */}
                   <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-4 border-b border-white/5">
                     <div>
-                      <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                      <h2 className="text-lg font-bold text-gray-100 flex items-center gap-2">
                         <span>Directory: For General Client</span>
                       </h2>
                       <p className="text-xs text-gray-400 font-medium">
@@ -1556,18 +2125,12 @@ export default function PartnerGeneralClients() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        onClick={handleOpenAddServiceModal}
-                        className="px-3.5 py-2 bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 text-xs font-bold rounded-xl border border-purple-500/30 transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <span>📦 + Add Service</span>
-                      </button>
                       {/* 
                       <button
                         onClick={handleOpenAddClientModal}
-                        className="px-4 py-2 bg-[#38b34a] hover:bg-[#38b34a]/85 text-black text-xs font-bold rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                        className="px-4 py-2 bg-[#38b34a] hover:bg-[#2d963b] text-white text-xs font-black rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer uppercase tracking-wider"
                       >
-                        <span>➕ Add Client</span>
+                        <span>➕ Add General Client</span>
                       </button>
                       */}
                     </div>
@@ -1575,78 +2138,101 @@ export default function PartnerGeneralClients() {
 
                   {/* Summary Stats Cards */}
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                    <div className="bg-gradient-to-br from-[#1a1d2b] to-[#1e2235] rounded-2xl p-4 border border-blue-500/20 shadow-md flex items-center justify-between">
+                    <div className="bg-gradient-to-br from-[#1a1d2b] to-[#1e2235] rounded-2xl p-4 border border-blue-500/20 shadow-sm flex items-center justify-between">
                       <div>
-                        <span className="text-[10px] font-black text-blue-400 uppercase tracking-wider block">Total Clients</span>
-                        <span className="text-2xl font-black text-white mt-1 block">
-                          {loadingGenClients ? '...' : generalClients.length}
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-black text-blue-400 uppercase tracking-wider block">
+                            {hasActiveGenClientFilters ? 'Filtered Clients' : 'Total Clients'}
+                          </span>
+                          {hasActiveGenClientFilters && (
+                            <span className="text-[9px] font-extrabold text-blue-400 bg-blue-500/20 border border-blue-500/30 px-1.5 py-0.2 rounded-full">
+                              Filtered
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-2xl font-black text-gray-100 mt-1 block">
+                          {loadingGenClients ? '...' : (hasActiveGenClientFilters ? filteredGeneralClients.length : generalClients.length)}
                         </span>
                       </div>
-                      <div className="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center font-bold text-lg border border-blue-500/20">
+                      <div className="w-10 h-10 rounded-xl bg-blue-500/15 text-blue-400 flex items-center justify-center font-bold text-lg">
                         👥
                       </div>
                     </div>
 
-                    <div className="bg-gradient-to-br from-[#1a1d2b] to-[#1e2235] rounded-2xl p-4 border border-purple-500/20 shadow-md flex items-center justify-between">
+                    <div className="bg-gradient-to-br from-[#1a1d2b] to-[#1e2235] rounded-2xl p-4 border border-purple-500/20 shadow-sm flex items-center justify-between">
                       <div>
                         <span className="text-[10px] font-black text-purple-400 uppercase tracking-wider block">Service Catalog</span>
                         <span className="text-2xl font-black text-purple-300 mt-1 block">
                           {generalServices.length} Services
                         </span>
                       </div>
-                      <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center font-bold text-lg border border-purple-500/20">
+                      <div className="w-10 h-10 rounded-xl bg-purple-500/15 text-purple-400 flex items-center justify-center font-bold text-lg">
                         📦
                       </div>
                     </div>
 
-                    <div className="bg-gradient-to-br from-[#1a1d2b] to-[#1e2235] rounded-2xl p-4 border border-amber-500/20 shadow-md flex items-center justify-between">
+                    <div className="bg-gradient-to-br from-[#1a1d2b] to-[#1e2235] rounded-2xl p-4 border border-amber-500/20 shadow-sm flex items-center justify-between">
                       <div>
                         <span className="text-[10px] font-black text-amber-400 uppercase tracking-wider block">Quotations Built</span>
                         <span className="text-2xl font-black text-amber-300 mt-1 block">
-                          {generalClients.reduce((acc, c) => acc + (c.quotations_count || c.quotations?.length || 0), 0)}
+                          {(hasActiveGenClientFilters ? filteredGeneralClients : generalClients).reduce((acc, c) => acc + (c.quotations_count || c.quotations?.length || 0), 0)}
                         </span>
                       </div>
-                      <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center font-bold text-lg border border-amber-500/20">
+                      <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center font-bold text-lg">
                         📝
                       </div>
                     </div>
 
-                    <div className="bg-gradient-to-br from-[#1a1d2b] to-[#1e2235] rounded-2xl p-4 border border-emerald-500/20 shadow-md flex items-center justify-between">
+                    <div className="bg-gradient-to-br from-[#1a1d2b] to-[#1e2235] rounded-2xl p-4 border border-emerald-500/20 shadow-sm flex items-center justify-between">
                       <div>
                         <span className="text-[10px] font-black text-emerald-400 uppercase tracking-wider block">Closed Orders</span>
                         <span className="text-2xl font-black text-emerald-300 mt-1 block">
-                          {generalClients.filter((c) => c.status === 'Order Closed').length} Closed
+                          {(hasActiveGenClientFilters ? filteredGeneralClients : generalClients).filter((c) => c.status === 'Order Closed').length} Closed
                         </span>
                       </div>
-                      <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center font-bold text-lg border border-emerald-500/20">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center font-bold text-lg">
                         🎉
                       </div>
                     </div>
                   </div>
 
                   {/* Search & Filter Bar */}
-                  <div className="flex flex-col sm:flex-row gap-3">
-                    <div className="relative flex-1">
-                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500">🔍</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                    <div className="relative">
+                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400">🔍</span>
                       <input
                         type="text"
-                        placeholder="Search by Client Name, ID, Company, Service, Executive, Branch..."
+                        placeholder="Search name, ID, company, creator..."
                         value={genClientSearch}
                         onChange={(e) => setGenClientSearch(e.target.value)}
-                        className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#38b34a] focus:ring-2 focus:ring-[#38b34a]/10 transition-all"
+                        className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl pl-10 pr-4 py-2.5 text-xs text-gray-200 placeholder-gray-500 focus:outline-none focus:border-[#38b34a] focus:ring-2 focus:ring-[#38b34a]/10 transition-all"
                       />
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <label className="text-[11px] font-bold text-gray-400 whitespace-nowrap">Filter Status:</label>
+                    {/* Date Order Filter */}
+                    <div className="flex items-center gap-1.5">
+                      <label className="text-[11px] font-bold text-gray-400 whitespace-nowrap">Order:</label>
+                      <select
+                        value={sortDir}
+                        onChange={(e) => setSortDir(e.target.value)}
+                        className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-2.5 py-2.5 text-xs font-bold text-blue-300 focus:outline-none focus:border-[#38b34a] cursor-pointer"
+                      >
+                        <option value="desc">📅 Newest First</option>
+                        <option value="asc">📅 Oldest First</option>
+                      </select>
+                    </div>
+
+                    {/* Status Filter */}
+                    <div className="flex items-center gap-1.5">
+                      <label className="text-[11px] font-bold text-gray-400 whitespace-nowrap">Status:</label>
                       <select
                         value={statusFilter}
                         onChange={(e) => setStatusFilter(e.target.value)}
-                        className="bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2.5 text-xs font-bold text-gray-200 focus:outline-none focus:border-[#38b34a]"
+                        className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-2.5 py-2.5 text-xs font-bold text-gray-200 focus:outline-none focus:border-[#38b34a] cursor-pointer"
                       >
                         <option value="All">All Statuses ({generalClients.length})</option>
                         {STATUS_OPTIONS.map((st) => (
-                          <option key={st} value={st} className="bg-[#151722] text-gray-200">
+                          <option key={st} value={st}>
                             {st} ({generalClients.filter((c) => c.status === st).length})
                           </option>
                         ))}
@@ -1654,12 +2240,12 @@ export default function PartnerGeneralClients() {
                     </div>
                   </div>
 
-                  {/* General Clients Table */}
-                  <div className="bg-[#151722] rounded-2xl border border-white/5 shadow-xl overflow-hidden">
-                    <div className="bg-[#1a1e2d]/80 px-6 py-3 border-b border-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <span className="text-xs font-black text-gray-300 uppercase tracking-wider flex items-center gap-2">
+                  {/* General Clients Table (Exact Excel Schema Pattern) */}
+                  <div className="bg-[#151722] rounded-2xl border border-white/10 shadow-md overflow-hidden">
+                    <div className="bg-[#1a1e2d]/90 px-6 py-3 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <span className="text-xs font-black text-gray-200 uppercase tracking-wider flex items-center gap-2">
                         <span>📋 For General Client</span>
-                        <span className="text-[10px] bg-blue-500/10 border border-blue-500/20 text-blue-400 px-2 py-0.5 rounded-full font-bold">
+                        <span className="text-[10px] bg-blue-500/15 text-blue-300 px-2 py-0.5 rounded-full font-bold">
                           {totalClientsCount} Total Found
                         </span>
                       </span>
@@ -1667,7 +2253,7 @@ export default function PartnerGeneralClients() {
                         <span className="text-[11px] font-bold text-gray-400">
                           Showing {totalClientsCount === 0 ? 0 : (currentPage - 1) * pageSize + 1} - {Math.min(currentPage * pageSize, totalClientsCount)} of {totalClientsCount}
                         </span>
-                        <div className="flex items-center gap-1 text-[11px] font-semibold text-gray-400">
+                        <div className="flex items-center gap-1 text-[11px] font-semibold text-gray-300">
                           <span>Rows:</span>
                           <select
                             value={pageSize}
@@ -1675,7 +2261,7 @@ export default function PartnerGeneralClients() {
                               setPageSize(Number(e.target.value))
                               setCurrentPage(1)
                             }}
-                            className="bg-[#1a1e2d] border border-white/10 rounded-lg px-2 py-1 text-xs font-bold text-gray-200 focus:outline-none"
+                            className="bg-[#151722] border border-white/15 rounded-lg px-2 py-1 text-xs font-bold text-gray-200 focus:outline-none"
                           >
                             <option value={10}>10</option>
                             <option value={25}>25</option>
@@ -1689,159 +2275,195 @@ export default function PartnerGeneralClients() {
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
-                          <tr className="border-b border-white/5 bg-[#131520] text-gray-400 font-extrabold uppercase tracking-wider text-[11px]">
+                          <tr className="border-b border-white/10 bg-[#131520] text-gray-400 font-extrabold uppercase tracking-wider text-[11px]">
+                            {/* Column 1: Client ID */}
                             <th className="px-5 py-3.5">
                               <div>Client ID</div>
-                              <div className="text-[9px] text-gray-500 font-semibold normal-case">Reg Date</div>
+                              <div className="text-[9px] text-gray-400 font-semibold normal-case">Reg Date</div>
                             </th>
+
+                            {/* Column 2: Client Details */}
                             <th className="px-5 py-3.5">
                               <div>Client Details</div>
-                              <div className="text-[9px] text-gray-500 font-semibold normal-case">Contact Person / Info</div>
+                              <div className="text-[9px] text-gray-400 font-semibold normal-case">Contact Person / Info</div>
                             </th>
+
+                            {/* Column 3: Service Details */}
                             <th className="px-5 py-3.5">
                               <div>Service Details</div>
-                              <div className="text-[9px] text-gray-500 font-semibold normal-case">Requested Services</div>
+                              <div className="text-[9px] text-gray-400 font-semibold normal-case">Requested Services</div>
                             </th>
-                            <th className="px-5 py-3.5">
+
+                            {/* Column 4: Generated By */}
+                            <th className="px-5 py-3.5 min-w-[200px]">
                               <div>Generated By</div>
-                              <div className="text-[9px] text-gray-500 font-semibold normal-case">Executive / Branch</div>
+                              <div className="text-[9px] text-gray-400 font-semibold normal-case">Executive / Branch</div>
                             </th>
-                            <th className="px-5 py-3.5 text-center">
-                              <div>Status</div>
-                              <div className="text-[9px] text-gray-500 font-semibold normal-case">5 Lifecycle ENUMs</div>
-                            </th>
+
+                            {/* Column 5: Next Follow-up & Status */}
                             <th className="px-5 py-3.5 text-center">
                               <div>Next Follow-up</div>
-                              <div className="text-[9px] text-gray-500 font-semibold normal-case">Schedule Badge</div>
+                              <div className="text-[9px] text-gray-400 font-semibold normal-case">Schedule & Status</div>
                             </th>
+
+                            {/* Column 6: Action */}
                             <th className="px-5 py-3.5 text-center">
                               <div>Action</div>
-                              <div className="text-[9px] text-gray-500 font-semibold normal-case">View / Edit / Quote</div>
+                              <div className="text-[9px] text-gray-400 font-semibold normal-case">View / Edit / Quote</div>
                             </th>
                           </tr>
                         </thead>
 
-                        <tbody className="divide-y divide-white/5 text-gray-300">
+                        <tbody className="divide-y divide-white/5 text-gray-200">
                           {loadingGenClients ? (
                             <tr>
-                              <td colSpan="7" className="text-center py-12 font-bold text-gray-400">
+                              <td colSpan="6" className="text-center py-12 font-bold text-gray-400">
                                 <span className="inline-block animate-spin mr-2">🔄</span> Loading General Clients...
                               </td>
                             </tr>
                           ) : paginatedGeneralClients.length > 0 ? (
                             paginatedGeneralClients.map((c) => {
-                              const servicesList = c.software_requirements
-                                ? c.software_requirements.split(',').map((s) => s.trim()).filter(Boolean)
-                                : []
-
                               return (
-                                <tr key={c.id} className="hover:bg-white/[0.02] transition-colors">
+                                <tr key={c.id} className="hover:bg-[#1e2337]/5 transition-colors">
                                   {/* Column 1: Client ID & Reg Date */}
                                   <td className="px-5 py-4 align-top">
-                                    <span className="font-mono font-extrabold text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20 block w-fit text-[11px]">
-                                      {c.client_id || `AIMGC${c.id}`}
+                                    <span className="font-mono font-extrabold text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/30 block w-fit text-[11px]">
+                                      {c.client_id || `GC-${c.id}`}
                                     </span>
-                                    <span className="text-[10px] text-gray-500 font-medium block mt-1.5 flex items-center gap-1">
+                                    <span className="text-[10px] text-gray-400 font-medium block mt-1.5 flex items-center gap-1">
                                       📅 {formatDateDisplay(c.reg_date || c.created_at || '2026-08-10')}
                                     </span>
                                   </td>
 
                                   {/* Column 2: Client Details */}
                                   <td className="px-5 py-4 align-top max-w-[200px]">
-                                    <p className="font-extrabold text-white text-sm leading-snug">
+                                    <p
+                                      onClick={() => handleOpenViewClientModal(c)}
+                                      className="font-extrabold text-blue-400 hover:text-blue-300 hover:underline cursor-pointer text-sm leading-snug transition-colors"
+                                    >
                                       {c.company_name || c.client_name}
                                     </p>
                                     {(c.contact_person || c.client_name) && (
-                                      <p className="text-[11px] text-gray-400 font-medium">
+                                      <p className="text-[11px] text-gray-300 font-semibold mt-0.5">
                                         👤 {c.contact_person || c.client_name}
                                       </p>
                                     )}
-                                    <div className="text-[10px] text-gray-500 mt-1 space-y-0.5">
-                                      {c.contact_number && <p>📞 {c.contact_number}</p>}
-                                      {c.email && <p>✉️ {c.email}</p>}
-                                    </div>
                                   </td>
 
-                                  {/* Column 3: Service Details */}
+                                  {/* Column 3: Service Details (Latest Quotation Services) */}
                                   <td className="px-5 py-4 align-top max-w-[240px]">
-                                    {servicesList.length > 0 ? (
-                                      <div className="flex flex-wrap gap-1">
-                                        {servicesList.map((srv, sIdx) => (
-                                          <span
-                                            key={sIdx}
-                                            className="px-2 py-0.5 bg-[#1a1e2d] text-gray-300 rounded-md text-[10px] font-semibold border border-white/5"
-                                            title={srv}
-                                          >
-                                            {srv}
-                                          </span>
-                                        ))}
-                                      </div>
-                                    ) : (
-                                      <span className="text-gray-500 italic text-[11px]">No specific service noted</span>
-                                    )}
+                                    {(() => {
+                                      const latestQuotation = Array.isArray(c.quotations) && c.quotations.length > 0 ? c.quotations[0] : null
+                                      const qItems = latestQuotation?.items || latestQuotation?.services || latestQuotation?.quotation_items || []
+                                      let displayServices = []
+
+                                      if (qItems.length > 0) {
+                                        displayServices = qItems.map(item => typeof item === 'string' ? item : (item.product_name || item.service_name || item.name || item.description || '')).filter(Boolean)
+                                      } else {
+                                        displayServices = ['General Service']
+                                      }
+
+                                      return (
+                                        <>
+                                          {displayServices.length > 0 ? (
+                                            <div className="flex flex-wrap gap-1">
+                                              {displayServices.map((srv, sIdx) => (
+                                                <span
+                                                  key={sIdx}
+                                                  className="px-2 py-0.5 bg-[#1e2337] text-gray-200 rounded-md text-[10px] font-semibold border border-white/10"
+                                                  title={srv}
+                                                >
+                                                  {srv}
+                                                </span>
+                                              ))}
+                                            </div>
+                                          ) : (
+                                            <span className="text-gray-400 italic text-[11px]">No specific service noted</span>
+                                          )}
+                                        </>
+                                      )
+                                    })()}
                                     <div className="mt-1.5 flex items-center gap-1 text-[10px] text-gray-400 font-medium">
-                                      <span>{countryFlags[c.country_code] || '🌐'} {c.country_code || 'IN'}</span>
+                                      <span>{countryFlags[c.country_code] || '🌐'} {c.country_code}</span>
                                       <span>·</span>
                                       <span>{c.gst_type || 'Intra-State'}</span>
                                     </div>
                                   </td>
 
-                                  {/* Column 4: Sold By */}
-                                  <td className="px-5 py-4 align-top">
-                                    <p className="font-bold text-gray-200 text-[12px] flex items-center gap-1">
-                                      <span>👤</span>
-                                      <span>{c.sold_by_name || c.sold_by || partnerName}</span>
-                                    </p>
-                                    <p className="text-[10px] text-gray-400 font-medium mt-1 flex items-center gap-1">
-                                      <span>🏛️</span>
-                                      <span>{c.branch_name || 'Head Office (Gurugram)'}</span>
-                                    </p>
-                                    <span className="text-[9px] text-gray-500 block mt-0.5">
-                                      Source: {c.lead_source || 'Direct Enquiry'}
-                                    </span>
+                                  {/* Column 4: Sold By (Executive & Branch Name) */}
+                                  <td className="px-5 py-4 align-top min-w-[200px]">
+                                    {(() => {
+                                      const creator = resolveClientCreator(c, partnerMap, employeeMap)
+                                      return (
+                                        <>
+                                          <div className="mb-1.5">
+                                            {renderCreatorBadge(c.sold_by || 'Admin', creator.name, { ...c, ...creator })}
+                                          </div>
+                                          <p className="font-bold text-gray-100 text-[12px] flex items-center gap-1">
+                                            <span>👤</span>
+                                            <span>{creator.name}</span>
+                                          </p>
+                                          {(creator.employeeId || creator.partnerId) && (
+                                            <p className="text-[10px] font-mono font-bold text-gray-400 mt-0.5 flex items-center gap-1">
+                                              <span>🆔</span>
+                                              <span className="bg-[#1e2337] text-gray-200 px-1.5 py-0.5 rounded border border-white/10">
+                                                {creator.employeeId ? `Emp: ${creator.employeeId}` : `Partner: ${creator.partnerId}`}
+                                              </span>
+                                            </p>
+                                          )}
+                                          <p className="text-[10px] text-gray-400 font-medium mt-1 flex items-center gap-1">
+                                            <span>🏛️</span>
+                                            <span>{c.branch_name || 'Head Office ( Kolkata)'}</span>
+                                          </p>
+                                          <span className="text-[9px] text-gray-400 block mt-0.5">
+                                            Source: {c.lead_source || 'Website'}
+                                          </span>
+                                        </>
+                                      )
+                                    })()}
                                   </td>
 
-                                  {/* Column 5: Status */}
+                                  {/* Column 5: Next Follow-up & Status */}
                                   <td className="px-5 py-4 align-top text-center">
-                                    <div className="inline-block relative">
-                                      <select
-                                        value={c.status || 'Attended'}
-                                        onChange={(e) => handleInlineStatusChange(c, e.target.value)}
-                                        className={`px-3 py-1.5 rounded-full text-[11px] font-black uppercase border tracking-wider cursor-pointer shadow-sm focus:outline-none focus:ring-2 appearance-none pr-7 pl-3 ${
-                                          STATUS_STYLES[c.status] || STATUS_STYLES['Attended']
-                                        }`}
-                                      >
-                                        {STATUS_OPTIONS.map((st) => (
-                                          <option key={st} value={st} className="bg-[#151722] text-gray-200 normal-case font-bold">
-                                            {STATUS_ICONS[st]} {st}
-                                          </option>
-                                        ))}
-                                      </select>
-                                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-[10px] opacity-70">
-                                        ▼
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenFollowupModal(c)}
+                                      title="Click to Schedule / View Follow-up History"
+                                      className="group inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-500/10 hover:bg-blue-500/100/20 text-blue-300 hover:text-blue-300 border border-blue-500/30 hover:border-blue-400/50 text-xs font-bold transition-all shadow-sm active:scale-95 cursor-pointer"
+                                    >
+                                      <span className="text-sm transition-transform group-hover:scale-110">🗓️</span>
+                                      <span>
+                                        {c.next_followup_date ? formatDateDisplay(c.next_followup_date) : 'Schedule Follow-up'}
+                                      </span>
+                                    </button>
+
+                                    <div className="mt-2 flex justify-center">
+                                      <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase border tracking-wider inline-flex items-center gap-1 shadow-sm ${STATUS_STYLES[c.status] || STATUS_STYLES['Attended']}`}>
+                                        <span>{STATUS_ICONS[c.status] || STATUS_ICONS['Attended']}</span>
+                                        <span>{c.status || 'Attended'}</span>
                                       </span>
                                     </div>
                                   </td>
 
-                                  {/* Column 6: Next Follow-up Date */}
-                                  <td className="px-5 py-4 align-top text-center">
-                                    {c.next_followup_date ? (
-                                      <span className="px-2.5 py-1 rounded-lg bg-blue-500/10 text-blue-400 border border-blue-500/20 text-[11px] font-bold inline-flex items-center gap-1 shadow-sm">
-                                        <span>📅</span>
-                                        <span>{formatDateDisplay(c.next_followup_date)}</span>
-                                      </span>
-                                    ) : (
-                                      <span className="text-gray-500 text-[10px] italic">Not scheduled</span>
-                                    )}
-                                  </td>
-
-                                  {/* Column 7: Action */}
+                                  {/* Column 7: Dedicated Action Icon Buttons */}
                                   <td className="px-5 py-4 align-top text-center">
                                     <div className="flex items-center justify-center gap-1.5">
+                                      {/* 0. Follow-up Icon Button */}
+                                      <button
+                                        onClick={() => handleOpenFollowupModal(c)}
+                                        title="Follow-up & Activity Log"
+                                        className="p-2 rounded-xl border border-blue-500/30 bg-blue-500/100/10 text-blue-400 hover:bg-blue-600 hover:text-white transition-all font-bold cursor-pointer flex items-center justify-center shadow-sm"
+                                      >
+                                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.2">
+                                          <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 002-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                                        </svg>
+                                      </button>
+
+                                      {/* 1. View Client Icon Button */}
                                       <button
                                         onClick={() => handleOpenViewClientModal(c)}
                                         title="View Client Dossier"
-                                        className="p-2 rounded-xl border border-white/10 bg-[#1a1e2d] hover:border-blue-500 hover:text-blue-400 text-gray-300 transition-all font-bold cursor-pointer flex items-center justify-center shadow-sm"
+                                        className="p-2 rounded-xl border border-white/10 hover:border-blue-400/50/50 hover:bg-blue-500/100/15 hover:text-blue-300 transition-all font-bold cursor-pointer flex items-center justify-center text-gray-300 shadow-sm"
                                       >
                                         <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.2">
                                           <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -1849,41 +2471,34 @@ export default function PartnerGeneralClients() {
                                         </svg>
                                       </button>
 
+                                      {/* 2. Edit Client Icon Button */}
                                       <button
                                         onClick={() => handleOpenEditClientModal(c)}
                                         title="Edit Client"
-                                        className="p-2 rounded-xl border border-white/10 bg-[#1a1e2d] hover:border-amber-500 hover:text-amber-400 text-gray-300 transition-all font-bold cursor-pointer flex items-center justify-center shadow-sm"
+                                        className="p-2 rounded-xl border border-white/10 hover:border-amber-400/50 hover:bg-amber-500/100/15 hover:text-amber-300 transition-all font-bold cursor-pointer flex items-center justify-center text-gray-300 shadow-sm"
                                       >
                                         <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.2">
                                           <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                                         </svg>
                                       </button>
 
+                                      {/* 3. Create Quotation Icon Button */}
                                       <button
                                         onClick={() => handleOpenQuotationBuilder(c)}
                                         title="Create Quotation"
-                                        className="p-2 rounded-xl border border-[#38b34a]/30 bg-[#38b34a]/10 text-[#38b34a] hover:bg-[#38b34a] hover:text-black transition-all font-bold cursor-pointer flex items-center justify-center shadow-sm"
+                                        className="p-2 rounded-xl border border-[#38b34a]/30 bg-[#38b34a]/10 text-[#38b34a] hover:bg-[#38b34a] hover:text-white transition-all font-bold cursor-pointer flex items-center justify-center shadow-sm"
                                       >
                                         <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.2">
                                           <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                                         </svg>
                                       </button>
-
-                                      <button
-                                        onClick={() => handleDeleteGeneralClient(c)}
-                                        title="Remove Client"
-                                        className="p-2 rounded-xl border border-white/10 bg-[#1a1e2d] hover:border-rose-500 hover:text-rose-400 text-gray-400 transition-all font-bold cursor-pointer flex items-center justify-center shadow-sm"
-                                      >
-                                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.2">
-                                          <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                                        </svg>
-                                      </button>
                                     </div>
 
+                                    {/* Compact Quotation History Link */}
                                     <div className="mt-1.5">
                                       <button
                                         onClick={() => handleViewClientQuotations(c)}
-                                        className="text-[10px] text-gray-400 hover:text-blue-400 font-bold hover:underline inline-flex items-center gap-1 cursor-pointer"
+                                        className="text-[10px] text-gray-400 hover:text-blue-300 font-bold hover:underline inline-flex items-center gap-1 cursor-pointer"
                                       >
                                         <span>📋 {c.quotations_count || c.quotations?.length || 0} Quotation(s) Built</span>
                                       </button>
@@ -1894,10 +2509,10 @@ export default function PartnerGeneralClients() {
                             })
                           ) : (
                             <tr>
-                              <td colSpan="7" className="text-center py-16 text-gray-500">
+                              <td colSpan="7" className="text-center py-16 text-gray-400">
                                 <span className="text-4xl block mb-2">📁</span>
-                                <p className="font-bold text-sm text-gray-300">No General Clients found matching your criteria</p>
-                                <p className="text-xs text-gray-500 mt-1">General clients are added via the unified Add Client flow.</p>
+                                <p className="font-bold text-sm">No General Clients found matching your criteria</p>
+                                <p className="text-xs text-gray-400 mt-1">Your closed / invoiced general clients appear here automatically once an order is closed from your Leads pipeline.</p>
                               </td>
                             </tr>
                           )}
@@ -1907,16 +2522,16 @@ export default function PartnerGeneralClients() {
 
                     {/* Pagination Toolbar */}
                     {totalPages > 1 && (
-                      <div className="bg-[#1a1e2d]/60 px-6 py-3.5 border-t border-white/5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+                      <div className="bg-[#1a1e2d] px-6 py-3.5 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
                         <span className="text-gray-400 font-medium">
-                          Page <strong className="text-white font-bold">{currentPage}</strong> of <strong className="text-white font-bold">{totalPages}</strong>
+                          Page <strong className="text-gray-100 font-bold">{currentPage}</strong> of <strong className="text-gray-100 font-bold">{totalPages}</strong>
                         </span>
 
                         <div className="flex items-center gap-1">
                           <button
                             onClick={() => setCurrentPage(1)}
                             disabled={currentPage === 1}
-                            className="px-2.5 py-1.5 rounded-lg border border-white/10 bg-[#151722] hover:bg-[#202538] disabled:opacity-40 disabled:cursor-not-allowed font-bold text-gray-300 transition-all shadow-sm cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-lg border border-white/15 bg-[#151722] hover:bg-[#1e2337]/10 disabled:opacity-40 disabled:cursor-not-allowed font-bold text-gray-200 transition-all shadow-sm"
                             title="First Page"
                           >
                             ⏮️ First
@@ -1924,25 +2539,25 @@ export default function PartnerGeneralClients() {
                           <button
                             onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                             disabled={currentPage === 1}
-                            className="px-3 py-1.5 rounded-lg border border-white/10 bg-[#151722] hover:bg-[#202538] disabled:opacity-40 disabled:cursor-not-allowed font-bold text-gray-300 transition-all shadow-sm cursor-pointer"
+                            className="px-3 py-1.5 rounded-lg border border-white/15 bg-[#151722] hover:bg-[#1e2337]/10 disabled:opacity-40 disabled:cursor-not-allowed font-bold text-gray-200 transition-all shadow-sm"
                           >
                             ◀ Prev
                           </button>
 
+                          {/* Dynamic page numbers */}
                           {Array.from({ length: totalPages }, (_, i) => i + 1)
                             .filter((p) => p === 1 || p === totalPages || (p >= currentPage - 2 && p <= currentPage + 2))
                             .map((p, idx, arr) => (
                               <React.Fragment key={p}>
                                 {idx > 0 && arr[idx - 1] !== p - 1 && (
-                                  <span className="px-1 text-gray-500">...</span>
+                                  <span className="px-1 text-gray-400">...</span>
                                 )}
                                 <button
                                   onClick={() => setCurrentPage(p)}
-                                  className={`px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer ${
-                                    currentPage === p
-                                      ? 'bg-[#38b34a] text-black shadow-sm font-black'
-                                      : 'bg-[#151722] border border-white/10 text-gray-300 hover:bg-[#202538]'
-                                  }`}
+                                  className={`px-3 py-1.5 rounded-lg font-bold transition-all ${currentPage === p
+                                    ? 'bg-[#38b34a] text-white shadow-sm'
+                                    : 'bg-[#151722] border border-white/15 text-gray-200 hover:bg-[#1e2337]/10'
+                                    }`}
                                 >
                                   {p}
                                 </button>
@@ -1952,14 +2567,14 @@ export default function PartnerGeneralClients() {
                           <button
                             onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                             disabled={currentPage === totalPages}
-                            className="px-3 py-1.5 rounded-lg border border-white/10 bg-[#151722] hover:bg-[#202538] disabled:opacity-40 disabled:cursor-not-allowed font-bold text-gray-300 transition-all shadow-sm cursor-pointer"
+                            className="px-3 py-1.5 rounded-lg border border-white/15 bg-[#151722] hover:bg-[#1e2337]/10 disabled:opacity-40 disabled:cursor-not-allowed font-bold text-gray-200 transition-all shadow-sm"
                           >
                             Next ▶
                           </button>
                           <button
                             onClick={() => setCurrentPage(totalPages)}
                             disabled={currentPage === totalPages}
-                            className="px-2.5 py-1.5 rounded-lg border border-white/10 bg-[#151722] hover:bg-[#202538] disabled:opacity-40 disabled:cursor-not-allowed font-bold text-gray-300 transition-all shadow-sm cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-lg border border-white/15 bg-[#151722] hover:bg-[#1e2337]/10 disabled:opacity-40 disabled:cursor-not-allowed font-bold text-gray-200 transition-all shadow-sm"
                             title="Last Page"
                           >
                             Last ⏭️
@@ -1980,55 +2595,55 @@ export default function PartnerGeneralClients() {
                       </h2>
                       <div className="text-xs text-gray-400 font-medium mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                         <span>
-                          Client: <strong className="text-white">{selectedGenClient?.client_name || selectedGenClient?.company_name}</strong>
+                          Client: <strong className="text-gray-100">{selectedGenClient?.client_name || selectedGenClient?.company_name}</strong>
                         </span>
                         <span>|</span>
                         <span>
                           ID:{' '}
-                          <code className="text-blue-400 bg-blue-500/10 px-1.5 py-0.5 rounded font-mono font-bold border border-blue-500/20">
-                            {selectedGenClient?.client_id || `AIMGC${selectedGenClient?.id}`}
+                          <code className="text-blue-400 bg-blue-500/10 px-1.5 py-0.5 rounded font-mono font-bold">
+                            {selectedGenClient?.client_id || `GC-${selectedGenClient?.id}`}
                           </code>
                         </span>
                         {(selectedGenClient?.contact_person || selectedGenClient?.client_name) && (
                           <>
                             <span>|</span>
-                            <span>Contact Person: <strong className="text-gray-300">{selectedGenClient?.contact_person || selectedGenClient?.client_name}</strong></span>
+                            <span>Contact Person: <strong className="text-gray-200">{selectedGenClient?.contact_person || selectedGenClient?.client_name}</strong></span>
                           </>
                         )}
                         {selectedGenClient?.contact_number && (
                           <>
                             <span>|</span>
-                            <span>Contact: <strong className="text-gray-300">{selectedGenClient?.contact_number}</strong></span>
+                            <span>Contact: <strong className="text-gray-200">{selectedGenClient?.contact_number}</strong></span>
                           </>
                         )}
                         {selectedGenClient?.email && (
                           <>
                             <span>|</span>
-                            <span>Email: <strong className="text-gray-300">{selectedGenClient?.email}</strong></span>
+                            <span>Email: <strong className="text-gray-200">{selectedGenClient?.email}</strong></span>
                           </>
                         )}
                         <span>|</span>
-                        <span>Executive: <strong className="text-gray-300">{selectedGenClient?.sold_by_name || selectedGenClient?.sold_by || partnerName}</strong></span>
+                        <span>Executive: <strong className="text-gray-200">{selectedGenClient?.sold_by_name || 'Admin Sales'}</strong></span>
                         <span>|</span>
-                        <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                        <span className="text-[10px] font-bold text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/30">
                           Status: {selectedGenClient?.status || 'Attended'}
                         </span>
                       </div>
                     </div>
                     <button
                       onClick={() => setShowQuotationBuilder(false)}
-                      className="px-4 py-2 border border-white/10 hover:bg-[#1a1e2d] text-gray-300 text-xs font-bold rounded-xl transition-all shadow-sm cursor-pointer"
+                      className="px-4 py-2 border border-white/15 hover:bg-[#1e2337]/10 text-gray-200 text-xs font-bold rounded-xl transition-all shadow-sm cursor-pointer"
                     >
                       ← Back to Show Clients Directory
                     </button>
                   </div>
 
                   <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                    {/* Left Column (2 Cols): Parameters + Line Items */}
+                    {/* Left Column (2 Cols): Quotation Details + Line Items */}
                     <div className="lg:col-span-2 space-y-6">
                       {/* Box 2: Quotation Parameters Form */}
-                      <div className="bg-[#1a1e2d] border border-white/10 rounded-2xl p-4 space-y-3">
-                        <h3 className="text-xs font-black text-gray-400 uppercase tracking-wider">Quotation Parameters:</h3>
+                      <div className="bg-[#1a1e2d]/80 border border-white/10 rounded-2xl p-4 space-y-3">
+                        <h3 className="text-xs font-black text-gray-300 uppercase tracking-wider">Quotation Parameters:</h3>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                           <div>
                             <label className="text-[10px] font-bold text-gray-400 block mb-1">Quotation Date</label>
@@ -2050,7 +2665,7 @@ export default function PartnerGeneralClients() {
                           </div>
                           <div>
                             <label className="text-[10px] font-bold text-gray-400 block mb-1">
-                              Payment Terms <span className="text-rose-400 font-bold">*</span>
+                              Payment Terms <span className="text-rose-500 font-bold">*</span>
                             </label>
                             <div className="space-y-1.5">
                               <select
@@ -2066,7 +2681,7 @@ export default function PartnerGeneralClients() {
                                     setQuotationForm({ ...quotationForm, payment_terms: e.target.value })
                                   }
                                 }}
-                                className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 text-xs font-bold text-gray-200 focus:border-[#38b34a]"
+                                className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 text-xs font-bold text-gray-200 focus:border-[#38b34a] shadow-sm"
                               >
                                 <option value="">-- Select Payment Terms --</option>
                                 <option value="Full payments in Advanced">Full payments in Advanced</option>
@@ -2079,7 +2694,7 @@ export default function PartnerGeneralClients() {
                                 value={quotationForm.payment_terms || ''}
                                 onChange={(e) => setQuotationForm({ ...quotationForm, payment_terms: e.target.value })}
                                 placeholder="Select or enter payment terms (Mandatory)"
-                                className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 text-xs font-bold text-gray-200 focus:border-[#38b34a]"
+                                className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 text-xs font-bold text-gray-200 focus:border-[#38b34a] shadow-sm"
                               />
                             </div>
                           </div>
@@ -2158,82 +2773,87 @@ export default function PartnerGeneralClients() {
                         />
                       )}
 
-                      {/* Box 3: Line Items Card Builder */}
-                      <div className="bg-[#151722] border border-white/10 rounded-2xl shadow-xl overflow-hidden">
-                        <div className="p-4 bg-[#1a1e2d] border-b border-white/10 flex items-center justify-between">
-                          <h3 className="text-xs font-black text-white uppercase tracking-wider flex items-center gap-2">
-                            <span>Quotation Line Items ({quotationItems.length})</span>
+                      {/* Box 3: Line Items Table */}
+                      <div className="space-y-3">
+                        <div className="flex justify-between items-center">
+                          <h3 className="text-xs font-black text-gray-200 uppercase tracking-wider">
+                            Quotation Line Items ({quotationItems.length})
                           </h3>
                           <button
                             type="button"
-                            onClick={handleAddCustomQuotationItem}
-                            className="px-3 py-1.5 bg-[#151722] border border-white/10 hover:bg-[#22273a] rounded-xl text-xs font-bold text-gray-200 shadow-sm flex items-center gap-1 cursor-pointer"
+                            onClick={handleAddEmptyItem}
+                            className="px-3 py-1.5 bg-blue-500/10 hover:bg-blue-500/100/20 text-blue-300 text-xs font-bold rounded-xl border border-blue-500/30 shadow-sm transition-all"
                           >
-                            <span>+ Add Custom Line Item</span>
+                            ➕ Add Custom Line Item
                           </button>
                         </div>
 
-                        <div className="p-4 space-y-4">
-                          {quotationItems.length > 0 ? (
-                            quotationItems.map((item, idx) => {
+                        {quotationItems.length === 0 ? (
+                          <div className="p-8 border-2 border-dashed border-white/10 rounded-2xl text-center text-gray-400 space-y-2">
+                            <span className="text-3xl block">📦</span>
+                            <p className="text-xs font-bold">No items added to quotation yet.</p>
+                            <p className="text-[11px] text-gray-400">
+                              Click any item from the catalog on the right or click "Add Custom Line Item" above.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="space-y-4">
+                            {quotationItems.map((item, idx) => {
                               const qty = parseFloat(item.qty) || 0
                               const price = parseFloat(item.selling_price) || 0
                               const disc = parseFloat(item.discount_percentage) || 0
-                              const lineTotal = Math.round(qty * price * (1 - disc / 100) * 100) / 100
+                              const itemTotal = Math.round(qty * price * (1 - disc / 100) * 100) / 100
 
                               return (
-                                <div key={item.id || idx} className="p-4 bg-[#1a1e2d] border border-white/10 rounded-2xl space-y-3.5 shadow-sm">
-                                  <div className="flex items-center justify-between">
+                                <div key={idx} className="bg-[#1a1e2d] border border-white/10 rounded-2xl p-4 space-y-3 relative">
+                                  <div className="flex items-center justify-between border-b border-white/10 pb-2">
                                     <span className="text-xs font-black text-blue-400">Item #{idx + 1}</span>
                                     <button
                                       type="button"
-                                      onClick={() => handleRemoveQuotationItem(idx)}
-                                      className="text-xs text-rose-400 hover:text-rose-300 font-bold flex items-center gap-1 cursor-pointer"
+                                      onClick={() => handleRemoveItem(idx)}
+                                      className="text-rose-500 hover:text-rose-300 text-xs font-bold hover:underline"
                                     >
                                       🗑️ Remove Item
                                     </button>
                                   </div>
 
-                                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
                                     <div className="sm:col-span-2">
                                       <label className="text-[10px] font-bold text-gray-400 block mb-1">Product / Service Title</label>
                                       <input
                                         type="text"
-                                        value={item.product_name || ''}
-                                        onChange={(e) => handleUpdateQuotationItem(idx, 'product_name', e.target.value)}
-                                        placeholder="e.g. AMC / Web Development"
-                                        className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 font-bold text-white text-xs focus:outline-none focus:border-[#38b34a]"
+                                        value={item.product_name}
+                                        onChange={(e) => handleItemChange(idx, 'product_name', e.target.value)}
+                                        placeholder="e.g. Corporate Website / Mobile App"
+                                        className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 font-bold text-gray-100"
                                       />
                                     </div>
                                     <div>
                                       <label className="text-[10px] font-bold text-gray-400 block mb-1">HSN / SAC Code</label>
                                       <input
                                         type="text"
-                                        value={item.hsn || ''}
-                                        onChange={(e) => handleUpdateQuotationItem(idx, 'hsn', e.target.value)}
-                                        className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 font-mono font-bold text-gray-200 text-xs focus:outline-none focus:border-[#38b34a]"
+                                        value={item.hsn}
+                                        onChange={(e) => handleItemChange(idx, 'hsn', e.target.value)}
+                                        className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 font-mono font-bold text-gray-200"
                                       />
                                     </div>
                                     <div>
                                       <label className="text-[10px] font-bold text-gray-400 block mb-1">Unit</label>
                                       <input
                                         type="text"
-                                        value={item.unit || 'Unit'}
-                                        onChange={(e) => handleUpdateQuotationItem(idx, 'unit', e.target.value)}
-                                        className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 font-bold text-gray-200 text-xs focus:outline-none focus:border-[#38b34a]"
+                                        value={item.unit}
+                                        onChange={(e) => handleItemChange(idx, 'unit', e.target.value)}
+                                        className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 font-bold text-gray-200"
                                       />
                                     </div>
-                                  </div>
-
-                                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                                     <div>
                                       <label className="text-[10px] font-bold text-gray-400 block mb-1">Quantity</label>
                                       <input
                                         type="number"
                                         min="1"
                                         value={item.qty}
-                                        onChange={(e) => handleUpdateQuotationItem(idx, 'qty', e.target.value)}
-                                        className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 font-bold text-white text-xs focus:outline-none focus:border-[#38b34a]"
+                                        onChange={(e) => handleItemChange(idx, 'qty', e.target.value)}
+                                        className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 font-bold text-gray-100"
                                       />
                                     </div>
                                     <div>
@@ -2242,8 +2862,8 @@ export default function PartnerGeneralClients() {
                                         type="number"
                                         step="0.01"
                                         value={item.selling_price}
-                                        onChange={(e) => handleUpdateQuotationItem(idx, 'selling_price', e.target.value)}
-                                        className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 font-bold text-white text-xs focus:outline-none focus:border-[#38b34a]"
+                                        onChange={(e) => handleItemChange(idx, 'selling_price', e.target.value)}
+                                        className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 font-bold text-gray-100"
                                       />
                                     </div>
                                     <div>
@@ -2252,14 +2872,14 @@ export default function PartnerGeneralClients() {
                                         type="number"
                                         step="0.01"
                                         value={item.discount_percentage}
-                                        onChange={(e) => handleUpdateQuotationItem(idx, 'discount_percentage', e.target.value)}
-                                        className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 font-bold text-white text-xs focus:outline-none focus:border-[#38b34a]"
+                                        onChange={(e) => handleItemChange(idx, 'discount_percentage', e.target.value)}
+                                        className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 font-bold text-gray-100"
                                       />
                                     </div>
                                     <div>
                                       <label className="text-[10px] font-bold text-gray-400 block mb-1">Line Total</label>
-                                      <div className="w-full bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-1.5 font-black text-emerald-400 text-xs flex items-center justify-between">
-                                        <span>₹{lineTotal.toLocaleString('en-IN')}</span>
+                                      <div className="w-full bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-1.5 font-black text-emerald-300 text-xs flex items-center justify-between">
+                                        <span>₹{itemTotal.toLocaleString('en-IN')}</span>
                                       </div>
                                     </div>
                                   </div>
@@ -2268,141 +2888,170 @@ export default function PartnerGeneralClients() {
                                     <label className="text-[10px] font-bold text-gray-400 block mb-1">Scope & Specifications / Description</label>
                                     <textarea
                                       rows="2"
-                                      value={item.description || ''}
-                                      onChange={(e) => handleUpdateQuotationItem(idx, 'description', e.target.value)}
-                                      placeholder="Detailed specifications of deliverables included in this line item..."
-                                      className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-2 text-xs text-gray-200 focus:outline-none focus:border-[#38b34a]"
+                                      value={item.description}
+                                      onChange={(e) => handleItemChange(idx, 'description', e.target.value)}
+                                      placeholder="Detailed specifications of features included in this line item..."
+                                      className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-1.5 text-xs text-gray-200 focus:border-[#38b34a]"
                                     ></textarea>
                                   </div>
                                 </div>
                               )
-                            })
-                          ) : (
-                            <div className="text-center py-8 text-gray-500 font-semibold text-xs">
-                              No line items added yet. Click "+ Add Custom Line Item" or choose from the right sidebar catalog.
-                            </div>
-                          )}
-                        </div>
+                            })}
+                          </div>
+                        )}
                       </div>
                     </div>
 
-                    {/* Right Column (1 Col): Master Service Catalog + Financial Summary */}
+                    {/* Right Column (1 Col): Dynamic Services Catalog Quick-Add Sidebar + Totals */}
                     <div className="space-y-6">
-                      {/* Master Catalog Search & Quick Add */}
-                      <div className="bg-[#1a1e2d] border border-white/10 rounded-2xl p-4 shadow-xl space-y-3">
-                        <div className="flex items-center justify-between">
-                          <h3 className="text-xs font-black text-white uppercase tracking-wider flex items-center gap-1.5">
-                            <span>📦 Service Catalog</span>
-                            <span className="text-[10px] bg-purple-500/20 text-purple-300 border border-purple-500/30 font-bold px-2 py-0.5 rounded-full">
-                              {generalServices.length}
-                            </span>
-                          </h3>
+                      {/* Sidebar Services Catalog Card */}
+                      <div className="bg-[#1a1e2d] border border-white/10 rounded-2xl p-4 space-y-3 shadow-sm">
+                        <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                          <div>
+                            <h3 className="text-xs font-black text-gray-100 uppercase tracking-wider flex items-center gap-1.5">
+                              <span>📦</span>
+                              <span>Services Database ({generalServices.length})</span>
+                            </h3>
+                            <p className="text-[10px] text-gray-400 font-medium">Click to add services to line items</p>
+                          </div>
                         </div>
 
-                        <input
-                          type="text"
-                          placeholder="Search catalog service..."
-                          value={sidebarServiceSearch}
-                          onChange={(e) => setSidebarServiceSearch(e.target.value)}
-                          className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-2 text-xs font-medium text-gray-200 focus:outline-none focus:border-[#38b34a]"
-                        />
+                        {/* Quick Search in Quotation Sidebar */}
+                        <div className="relative">
+                          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-xs">🔍</span>
+                          <input
+                            type="text"
+                            placeholder="Search catalog services..."
+                            value={sidebarServiceSearch}
+                            onChange={(e) => setSidebarServiceSearch(e.target.value)}
+                            className="w-full bg-[#151722] border border-white/10 rounded-xl pl-8 pr-3 py-1.5 text-xs text-gray-200 focus:outline-none focus:border-purple-500"
+                          />
+                        </div>
 
-                        <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
-                          {generalServices
-                            .filter((s) => !sidebarServiceSearch || s.name.toLowerCase().includes(sidebarServiceSearch.toLowerCase()))
-                            .map((service) => (
-                              <div
-                                key={service.id}
-                                className="p-2.5 bg-[#151722] border border-white/5 rounded-xl hover:border-blue-400/50 hover:shadow-md transition-all flex items-center justify-between gap-2"
-                              >
-                                <div className="min-w-0 flex-1">
-                                  <p className="text-xs font-extrabold text-white truncate">{service.name}</p>
-                                  <p className="text-[10px] text-gray-400 font-mono">
-                                    HSN: {service.hsn} · ₹{service.selling_price?.toLocaleString('en-IN')} / {service.unit}
-                                  </p>
+                        {/* Services List */}
+                        <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
+                          {(() => {
+                            const filteredSidebarServices = generalServices.filter((srv) => {
+                              const q = sidebarServiceSearch.trim().toLowerCase()
+                              return !q || (srv.name && srv.name.toLowerCase().includes(q)) || (srv.category && srv.category.toLowerCase().includes(q)) || (srv.description && srv.description.toLowerCase().includes(q))
+                            })
+
+                            if (filteredSidebarServices.length === 0) {
+                              return (
+                                <div className="text-center py-8 text-gray-400 text-xs space-y-1">
+                                  <span className="text-2xl block">🔍</span>
+                                  <p className="font-bold">No services matching search</p>
                                 </div>
-                                <button
-                                  onClick={() => handleAddQuotationItemFromCatalog(service)}
-                                  className="px-2.5 py-1 bg-blue-500/20 hover:bg-blue-600 hover:text-white text-blue-300 text-xs font-bold rounded-lg border border-blue-500/30 transition-all cursor-pointer flex-shrink-0"
-                                >
-                                  + Add
-                                </button>
+                              )
+                            }
+
+                            return filteredSidebarServices.map((srv) => (
+                              <div
+                                key={srv.id}
+                                className="bg-[#151722] border border-white/10 rounded-xl p-3 transition-all shadow-sm hover:border-purple-400/50 hover:shadow-md space-y-1.5"
+                              >
+                                <div className="flex justify-between items-start gap-2">
+                                  <p className="font-extrabold text-xs text-gray-100 leading-snug">
+                                    {srv.name || srv.service_name || 'Service Item'}
+                                  </p>
+                                  <span className="text-[10px] font-mono text-purple-300 bg-purple-500/10 border border-purple-500/30 px-1.5 py-0.5 rounded shrink-0">
+                                    {srv.hsn || '998314'}
+                                  </span>
+                                </div>
+
+                                {srv.description && (
+                                  <p className="text-[11px] text-gray-400 line-clamp-2 leading-relaxed">
+                                    {srv.description}
+                                  </p>
+                                )}
+
+                                <div className="flex justify-between items-center text-xs pt-1.5 border-t border-white/5">
+                                  <span className="font-black text-purple-300">
+                                    ₹{Number(srv.selling_price || srv.price || 0).toLocaleString('en-IN')}{' '}
+                                    <span className="text-[10px] font-normal text-gray-400">/ {srv.unit || 'Unit'}</span>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAddGeneralServiceToQuotation(srv)}
+                                    className="px-2.5 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-bold text-[11px] shadow-sm transition-all flex items-center gap-1 cursor-pointer active:scale-95"
+                                  >
+                                    <span>+ Add to Quote</span>
+                                  </button>
+                                </div>
                               </div>
-                            ))}
+                            ))
+                          })()}
                         </div>
                       </div>
 
-                      {/* Quotation Financial Summary */}
-                      <div className="bg-gradient-to-br from-[#10131d] to-[#161a26] border border-[#38b34a]/30 text-white rounded-2xl p-5 shadow-2xl space-y-4">
-                        <h3 className="text-xs font-black uppercase tracking-wider text-gray-400 border-b border-white/10 pb-2 flex items-center justify-between">
-                          <span>Financial Summary</span>
-                          <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950/80 px-2 py-0.5 rounded-full border border-emerald-500/30">
-                            {quotationForm.gst_type}
-                          </span>
+                      {/* Totals Summary Box */}
+                      <div className="bg-[#151722] border-2 border-[#1e3e6b]/20 rounded-2xl p-5 shadow-lg space-y-4">
+                        <h3 className="text-sm font-black text-white uppercase tracking-wider border-b border-white/5 pb-2">
+                          Financial Summary
                         </h3>
 
-                        <div className="space-y-2 text-xs">
-                          <div className="flex justify-between text-gray-300">
-                            <span>Subtotal (Taxable Value):</span>
-                            <span className="font-mono font-bold text-white">
-                              ₹{quotationFinancials.subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                            </span>
+                        <div className="space-y-2 text-xs font-medium text-gray-300">
+                          <div className="flex justify-between">
+                            <span>Subtotal:</span>
+                            <span className="font-bold text-gray-100">₹{totals.subtotal.toLocaleString('en-IN')}</span>
                           </div>
 
-                          {quotationForm.gst_type === 'Intra-State' ? (
-                            <>
-                              <div className="flex justify-between text-gray-300">
-                                <span>CGST (9.0%):</span>
-                                <span className="font-mono font-bold text-sky-400">
-                                  ₹{quotationFinancials.cgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </span>
+                          {(selectedGenClient?.country_code || 'IN') === 'IN' ? (
+                            quotationForm.gst_type === 'Intra-State' ? (
+                              <>
+                                <div className="flex justify-between text-gray-400 text-[11px]">
+                                  <span>CGST (9%):</span>
+                                  <span>₹{totals.cgst.toLocaleString('en-IN')}</span>
+                                </div>
+                                <div className="flex justify-between text-gray-400 text-[11px]">
+                                  <span>SGST (9%):</span>
+                                  <span>₹{totals.sgst.toLocaleString('en-IN')}</span>
+                                </div>
+                              </>
+                            ) : (
+                              <div className="flex justify-between text-gray-400 text-[11px]">
+                                <span>IGST (18%):</span>
+                                <span>₹{totals.igst.toLocaleString('en-IN')}</span>
                               </div>
-                              <div className="flex justify-between text-gray-300">
-                                <span>SGST (9.0%):</span>
-                                <span className="font-mono font-bold text-sky-400">
-                                  ₹{quotationFinancials.sgst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                </span>
-                              </div>
-                            </>
+                            )
                           ) : (
-                            <div className="flex justify-between text-gray-300">
-                              <span>IGST (18.0%):</span>
-                              <span className="font-mono font-bold text-sky-400">
-                                ₹{quotationFinancials.igst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                              </span>
+                            <div className="flex justify-between text-gray-400 text-[11px]">
+                              <span>Export Tax (18%):</span>
+                              <span>₹{totals.taxTotal.toLocaleString('en-IN')}</span>
                             </div>
                           )}
 
-                          <div className="pt-2 border-t border-white/10 flex justify-between items-baseline">
-                            <span className="text-sm font-black text-gray-200">Grand Total:</span>
-                            <span className="text-xl font-mono font-black text-emerald-400">
-                              ₹{quotationFinancials.grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                            </span>
+                          <div className="flex justify-between text-gray-200 font-bold border-t border-white/5 pt-2">
+                            <span>Total Tax:</span>
+                            <span>₹{totals.taxTotal.toLocaleString('en-IN')}</span>
                           </div>
 
-                          <div className="pt-2 border-t border-white/10 text-[11px] text-gray-400 italic">
-                            {quotationFinancials.amountInWords}
+                          <div className="flex justify-between items-center border-t-2 border-white/10 pt-3 text-base font-black text-white">
+                            <span>Grand Total:</span>
+                            <span className="text-xl text-[#38b34a]">₹{totals.grandTotal.toLocaleString('en-IN')}</span>
                           </div>
                         </div>
 
-                        {/* Save Quotation Actions */}
-                        <div className="pt-2 space-y-2.5">
+                        {/* Save & Actions */}
+                        <div className="space-y-2.5 pt-2">
                           {/* <button
-                            onClick={() => handleSaveQuotation(false)}
-                            disabled={loading}
-                            className="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                            type="button"
+                            disabled={loading || quotationItems.length === 0}
+                            onClick={(e) => handleSaveQuotation(e, false)}
+                            className="w-full py-3 bg-[#1a1d2b] hover:bg-[#0f1117] disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider rounded-xl shadow-md transition-all cursor-pointer flex items-center justify-center gap-1.5"
                           >
                             <span>💾</span>
-                            <span>Save & View Quotation Document</span>
+                            <span>{loading ? 'Saving...' : 'Save & View Quotation Document'}</span>
                           </button> */}
 
                           <button
-                            onClick={() => handleSaveQuotation(true)}
-                            disabled={loading}
-                            className="w-full py-3 bg-[#38b34a] hover:bg-[#38b34a]/85 text-black font-black text-xs rounded-xl shadow-lg shadow-[#38b34a]/20 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                            type="button"
+                            disabled={loading || quotationItems.length === 0}
+                            onClick={(e) => handleSaveQuotation(e, true)}
+                            className="w-full py-3.5 bg-gradient-to-r from-[#38b34a] to-emerald-600 hover:from-[#329f42] hover:to-emerald-700 disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider rounded-xl shadow-lg transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5"
                           >
                             <span>⚡</span>
-                            <span>Save & Generate Payment Link</span>
+                            <span>{loading ? 'Processing...' : 'Save & Generate Payment Link'}</span>
                           </button>
                         </div>
                       </div>
@@ -2413,1047 +3062,2529 @@ export default function PartnerGeneralClients() {
             </div>
           )}
 
-          {/* TAB 2: SERVICE CATALOG */}
+          {/* TAB 2: SERVICE CATALOG (General Services Management) */}
           {activeTab === 'services' && (
             <div className="space-y-6 animate-fade-in">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/5">
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-3 border-b border-white/5">
                 <div>
-                  <h2 className="text-lg font-bold text-white">📦 Master General Service Catalog</h2>
-                  <p className="text-xs text-gray-400">
-                    Master list of deliverables, standard rates, and HSN codes used to build instant commercial quotations.
+                  <h3 className="text-base font-bold text-gray-100 flex items-center gap-2">
+                    <span>📦 General Services Catalog</span>
+                    <span className="text-xs bg-purple-500/15 text-purple-300 px-2.5 py-0.5 rounded-full font-bold">
+                      {generalServices.length} Total Services · Read-Only
+                    </span>
+                  </h3>
+                  <p className="text-xs text-gray-400 font-medium">
+                    Read-only reference catalog of services available for client selection and automated line-item pre-filling in Quotations.
                   </p>
                 </div>
-                <button
-                  onClick={handleOpenAddServiceModal}
-                  className="px-4 py-2 bg-[#38b34a] hover:bg-[#38b34a]/85 text-black text-xs font-bold rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span>➕ Add New Service</span>
-                </button>
               </div>
 
-              {/* Service Catalog Filter & Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {generalServices.map((srv) => (
-                  <div key={srv.id} className="p-4 bg-[#1a1e2d] border border-white/5 rounded-2xl shadow-sm space-y-2 hover:border-white/15 transition-all">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h4 className="font-extrabold text-white text-sm">{srv.name}</h4>
-                        <span className="text-[10px] font-bold text-purple-300 bg-purple-500/20 border border-purple-500/30 px-2 py-0.5 rounded-full mt-1 inline-block">
-                          {srv.category}
-                        </span>
-                      </div>
-                      <span className="font-mono font-black text-emerald-400 text-sm">
-                        ₹{srv.selling_price?.toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                    <p className="text-xs text-gray-400 line-clamp-2">{srv.description || 'No description added'}</p>
-                    <div className="pt-2 border-t border-white/5 flex items-center justify-between text-[11px] text-gray-500">
-                      <span>HSN/SAC: <strong className="text-gray-300 font-mono">{srv.hsn}</strong></span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          onClick={() => handleEditServiceClick(srv)}
-                          className="px-2 py-1 text-blue-400 hover:bg-blue-500/10 rounded-lg font-bold cursor-pointer"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          onClick={() => handleDeleteService(srv)}
-                          className="px-2 py-1 text-rose-400 hover:bg-rose-500/10 rounded-lg font-bold cursor-pointer"
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+              {/* Service Search and Filter */}
+              <div className="flex flex-col sm:flex-row gap-3">
+                <div className="relative flex-1">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400">🔍</span>
+                  <input
+                    type="text"
+                    placeholder="Search services by title, category, HSN code, or keywords..."
+                    value={serviceCatalogSearch}
+                    onChange={(e) => setServiceCatalogSearch(e.target.value)}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl pl-10 pr-4 py-2 text-xs text-gray-200 placeholder-gray-500 focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/10"
+                  />
+                </div>
 
-          {/* TAB 3: COUNTRY TAXES & PRICING */}
-          {activeTab === 'pricing' && (
-            <div className="space-y-6 animate-fade-in">
-              <div className="pb-4 border-b border-white/5">
-                <h2 className="text-lg font-bold text-white">🌐 Country Specific Tax Rates & Currency Rules</h2>
-                <p className="text-xs text-gray-400">
-                  Manage country tax brackets (GST 18%, VAT 13%, Sales Tax) and national pricing overrides.
-                </p>
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] font-bold text-gray-400 whitespace-nowrap">Category:</label>
+                  <select
+                    value={serviceCategoryFilter}
+                    onChange={(e) => setServiceCategoryFilter(e.target.value)}
+                    className="bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-bold text-gray-200 focus:outline-none focus:border-purple-500"
+                  >
+                    <option value="All">All Categories</option>
+                    <option value="Web Development">Web Development</option>
+                    <option value="Software">Software & ERP</option>
+                    <option value="API Integration">API Integration</option>
+                    <option value="E-Commerce">E-Commerce</option>
+                    <option value="Mobile App">Mobile App</option>
+                    <option value="Maintenance">Maintenance & AMC</option>
+                    <option value="General">General</option>
+                  </select>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {taxes.map((t) => (
-                  <div key={t.id || t.country_code} className="p-4 bg-[#1a1e2d] border border-white/5 rounded-2xl shadow-sm space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xl">{countryFlags[t.country_code] || '🌐'}</span>
-                      <span className="font-mono font-bold text-xs bg-white/10 px-2 py-0.5 rounded text-gray-200">{t.country_code}</span>
+              {/* Services Grid (Using normalized fields so service names and prices are never blank) */}
+              {(() => {
+                const filteredCatalogServices = generalServices.filter((srv) => {
+                  const q = serviceCatalogSearch.trim().toLowerCase()
+                  const matchesSearch =
+                    !q ||
+                    (srv.name && srv.name.toLowerCase().includes(q)) ||
+                    (srv.category && srv.category.toLowerCase().includes(q)) ||
+                    (srv.description && srv.description.toLowerCase().includes(q)) ||
+                    (srv.hsn && String(srv.hsn).includes(q))
+                  const matchesCategory =
+                    serviceCategoryFilter === 'All' || srv.category === serviceCategoryFilter
+                  return matchesSearch && matchesCategory
+                })
+
+                if (filteredCatalogServices.length === 0) {
+                  return (
+                    <div className="text-center py-16 bg-[#131520]/80 rounded-3xl border border-white/10 text-gray-400 space-y-2">
+                      <span className="text-4xl block">📦</span>
+                      <p className="font-bold text-sm">No services found</p>
+                      <p className="text-xs text-gray-400">Try adjusting your search filter or add a new service.</p>
                     </div>
-                    <h4 className="font-extrabold text-white text-sm">{t.country_name}</h4>
-                    <p className="text-xs text-gray-300 font-semibold">
-                      Tax: <strong className="text-blue-400">{t.tax_name} ({t.tax_rate}%)</strong>
-                    </p>
-                    <p className="text-xs text-gray-300 font-semibold">
-                      Currency: <strong className="text-white">{t.currency} ({t.currency_symbol})</strong>
-                    </p>
-                    <div className="pt-2">
-                      <button
-                        onClick={() => handleEditTaxClick(t)}
-                        className="w-full py-1.5 bg-[#151722] border border-white/10 hover:bg-[#202538] rounded-xl text-xs font-bold text-gray-200 shadow-sm transition-all cursor-pointer"
+                  )
+                }
+
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {filteredCatalogServices.map((srv) => (
+                      <div
+                        key={srv.id}
+                        className="bg-[#1a1e2d]/70 border border-white/10 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
                       >
-                        ✏️ Edit Tax Rate
-                      </button>
-                    </div>
+                        <div className="space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-purple-500/15 text-purple-300 border border-purple-500/30">
+                              {srv.category || 'Service'}
+                            </span>
+                            <span className="text-[10px] font-mono font-bold text-gray-400 bg-[#151722] px-2 py-0.5 rounded border border-white/10 shrink-0">
+                              HSN: {srv.hsn || '998314'}
+                            </span>
+                          </div>
+                          <h4 className="font-extrabold text-gray-100 text-sm leading-snug">
+                            {srv.name || srv.service_name || 'General Service'}
+                          </h4>
+                          <p className="text-xs text-gray-400 line-clamp-3 leading-relaxed">
+                            {srv.description || 'Standard service scope and deliverables.'}
+                          </p>
+                        </div>
+
+                        <div className="pt-4 mt-3 border-t border-white/10 flex items-center justify-between">
+                          <div>
+                            <span className="text-[10px] text-gray-400 block font-semibold">Standard Rate:</span>
+                            <span className="text-base font-black text-purple-300">
+                              ₹{Number(srv.selling_price || srv.price || 0).toLocaleString('en-IN')}
+                              <span className="text-[11px] font-normal text-gray-400"> / {srv.unit || 'Unit'}</span>
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-bold text-gray-400 bg-[#1e2337] px-2 py-0.5 rounded border border-white/10">
+                            🔒 Read-Only
+                          </span>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )
+              })()}
+            </div>
+          )}
+
+          {/* TAB 4: COUNTRY TAXES & PRICING OVERRIDES */}
+          {activeTab === 'pricing' && (
+            <div className="space-y-8 animate-fade-in">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Column 1: Manage Country Tax Rates */}
+                <div className="bg-[#1a1e2d]/70 rounded-2xl border border-white/10 p-5 space-y-4 shadow-sm">
+                  <div>
+                    <h2 className="text-base font-black text-white">1. Country Baseline Tax Rates</h2>
+                    <p className="text-xs text-gray-400">
+                      Read-only baseline tax rates (GST, VAT, Sales Tax) configured by Admin.
+                    </p>
+                  </div>
+
+                  <div className="space-y-3">
+                    {taxes.map((tax) => (
+                      <div
+                        key={tax.id}
+                        className="bg-[#151722] rounded-xl p-3.5 border border-white/10 shadow-sm flex items-center justify-between"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="text-2xl">{countryFlags[tax.country_code] || '🌐'}</span>
+                          <div>
+                            <p className="text-xs font-black text-gray-100">
+                              {tax.country_name} ({tax.country_code})
+                            </p>
+                            <p className="text-[10px] text-gray-400 font-medium">
+                              Currency: {tax.currency} ({tax.currency_symbol}) | Tax Label: {tax.tax_id_label}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                          <span className="px-3 py-1 bg-blue-500/10 text-blue-300 border border-blue-500/30 rounded-full text-xs font-black">
+                            {tax.tax_name} {tax.tax_rate}%
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {editingTax && (
+                    <form onSubmit={handleUpdateTax} className="bg-[#151722] border-2 border-blue-500/30 rounded-2xl p-4 space-y-3 mt-4">
+                      <h3 className="text-xs font-black text-blue-300">
+                        Edit Tax Rate for {editingTax.country_name} ({editingTax.country_code})
+                      </h3>
+                      <div className="grid grid-cols-2 gap-3 text-xs">
+                        <div>
+                          <label className="text-[10px] font-bold text-gray-400 block mb-1">Tax System Name</label>
+                          <input
+                            type="text"
+                            value={taxForm.tax_name}
+                            onChange={(e) => setTaxForm({ ...taxForm, tax_name: e.target.value })}
+                            required
+                            className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-bold text-gray-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold text-gray-400 block mb-1">Tax Rate (%)</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={taxForm.tax_rate}
+                            onChange={(e) => setTaxForm({ ...taxForm, tax_rate: e.target.value })}
+                            required
+                            className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-bold text-gray-100"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex gap-2 pt-1">
+                        <button
+                          type="submit"
+                          disabled={loading}
+                          className="px-4 py-2 bg-[#38b34a] text-white rounded-xl text-xs font-bold hover:bg-[#329f42]"
+                        >
+                          {loading ? 'Saving...' : 'Save New Tax Rate'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingTax(null)}
+                          className="px-4 py-2 border border-white/15 text-gray-300 rounded-xl text-xs font-bold hover:bg-[#1e2337]/10"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+
+                {/* Column 2: Set Country Product Processing Fee */}
+                <div className="bg-[#1a1e2d]/70 rounded-2xl border border-white/10 p-5 space-y-4 shadow-sm">
+                  <div>
+                    <h2 className="text-base font-black text-white">2. Country Product Processing Fee (Read-Only)</h2>
+                    <p className="text-xs text-gray-400">
+                      Read-only view of product processing & recurring subscription fees per country.
+                    </p>
+                  </div>
+
+                  <form onSubmit={handleSetCountryPrice} className="space-y-4 text-xs">
+                    <div>
+                      <label className="text-[10px] font-bold text-gray-400 block mb-1">Select Product</label>
+                      <select
+                        value={selectedProduct?.id || ''}
+                        onChange={(e) => {
+                          const found = products.find((p) => p.id === parseInt(e.target.value, 10))
+                          setSelectedProduct(found)
+                        }}
+                        className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-2.5 text-xs font-bold text-gray-100"
+                      >
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} (Default Fee: ₹{p.processing_fee || p.price || 0})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-400 block mb-1">Target Country</label>
+                        <select
+                          value={priceForm.country_code}
+                          onChange={(e) => {
+                            const code = e.target.value
+                            const currMap = { IN: 'INR', NP: 'NPR', BT: 'BTN' }
+                            setPriceForm({ ...priceForm, country_code: code, currency: currMap[code] || 'INR' })
+                          }}
+                          className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-2.5 text-xs font-bold text-gray-100"
+                        >
+                          <option value="NP">🇳🇵 Nepal (NP)</option>
+                          <option value="BT">🇧🇹 Bhutan (BT)</option>
+                          <option value="IN">🇮🇳 India (IN)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-400 block mb-1">Currency Code</label>
+                        <input
+                          type="text"
+                          value={priceForm.currency}
+                          readOnly
+                          onChange={() => {}}
+                          required
+                          className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-2 text-xs font-bold text-gray-100"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-400 block mb-1">Custom Processing Fee</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          placeholder="No override"
+                          readOnly
+                          value={priceForm.processing_fee}
+                          onChange={(e) => setPriceForm({ ...priceForm, processing_fee: e.target.value })}
+                          required
+                          className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-2 text-xs font-bold text-gray-100"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-400 block mb-1">Monthly Subscription Fee</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          placeholder="No override"
+                          readOnly
+                          value={priceForm.monthly_subscription}
+                          onChange={(e) => setPriceForm({ ...priceForm, monthly_subscription: e.target.value })}
+                          required
+                          className="w-full bg-[#151722] border border-white/10 rounded-xl px-3 py-2 text-xs font-bold text-gray-100"
+                        />
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#1e2337] border border-white/10 text-[11px] font-bold text-gray-400 text-center">
+                      🔒 Read-Only Reference — Pricing is managed by Admin
+                    </div>
+                  </form>
+                </div>
               </div>
             </div>
           )}
 
-          {/* TAB 4: FOLLOW UP SCHEDULE */}
+          {/* TAB 5: FOLLOW UP SCHEDULE */}
           {activeTab === 'follow_up' && (
             <div className="space-y-6 animate-fade-in">
-              <div className="pb-4 border-b border-white/5">
-                <h2 className="text-lg font-bold text-white">📞 Client Follow-up Schedule</h2>
-                <p className="text-xs text-gray-400">
-                  Track upcoming follow-up milestones, scheduled calls, and review timeline commitments.
-                </p>
+              <div className="flex justify-between items-center pb-3 border-b border-white/5">
+                <div>
+                  <h3 className="text-base font-bold text-gray-100 flex items-center gap-2">
+                    <span>📞 Follow-up Pipeline & Reminders</span>
+                  </h3>
+                  <p className="text-xs text-gray-400">
+                    Clients with active next follow-up dates sorted by upcoming timeline.
+                  </p>
+                </div>
               </div>
 
               <div className="space-y-3">
-                {generalClients
-                  .filter((c) => c.next_followup_date)
-                  .sort((a, b) => new Date(a.next_followup_date) - new Date(b.next_followup_date))
-                  .map((c) => (
-                    <div
-                      key={c.id}
-                      className="p-4 bg-[#1a1e2d] border border-white/5 rounded-2xl shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-xs text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20">
-                            {c.client_id || `AIMGC${c.id}`}
-                          </span>
-                          <h4 className="font-extrabold text-white text-sm">{c.company_name || c.client_name}</h4>
-                          {(c.contact_person || c.client_name) && c.company_name && (
-                            <span className="text-[10px] text-gray-400">👤 {c.contact_person || c.client_name}</span>
+                {generalClients.filter((c) => Boolean(c.next_followup_date)).length === 0 ? (
+                  <div className="p-8 text-center text-gray-400 text-xs">
+                    No clients currently have scheduled follow-up dates. Edit a client to set their next follow-up date.
+                  </div>
+                ) : (
+                  generalClients
+                    .filter((c) => Boolean(c.next_followup_date))
+                    .sort((a, b) => new Date(a.next_followup_date) - new Date(b.next_followup_date))
+                    .map((c) => (
+                      <div
+                        key={c.id}
+                        className="bg-[#1a1e2d] border border-white/10 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-extrabold text-gray-100 text-sm">{c.client_name}</span>
+                            <span className="text-[10px] font-mono text-blue-400 bg-blue-500/10 px-1.5 py-0.5 rounded border border-blue-500/30">
+                              {c.client_id || `GC-${c.id}`}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase border ${STATUS_STYLES[c.status] || STATUS_STYLES['Attended']
+                                }`}
+                            >
+                              {c.status || 'Attended'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-gray-400">
+                            Executive: <strong>{c.sold_by_name || 'Admin Sales'}</strong> · Branch: {c.branch_name || 'Head Office'} · Phone: {c.contact_number}
+                          </p>
+                          {c.software_requirements && (
+                            <p className="text-[11px] text-gray-300 italic">
+                              Requirements: {c.software_requirements}
+                            </p>
                           )}
                         </div>
-                        <p className="text-xs text-gray-400 mt-1">
-                          Phone: <strong className="text-gray-200">{c.contact_number}</strong> · Status: <strong className="text-gray-200">{c.status}</strong> · Requirements:{' '}
-                          <span className="text-gray-300 font-medium">{c.software_requirements || 'N/A'}</span>
-                        </p>
+
+                        <div className="flex items-center gap-3">
+                          <div className="text-right">
+                            <span className="text-[10px] font-bold text-gray-400 block uppercase">Scheduled Date:</span>
+                            <span className="px-3 py-1 bg-amber-500/15 text-amber-200 border border-amber-500/30 rounded-xl text-xs font-black inline-flex items-center gap-1">
+                              📅 {formatDateDisplay(c.next_followup_date)}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={() => handleOpenQuotationBuilder(c)}
+                              className="px-3 py-1.5 bg-[#38b34a] hover:bg-[#329f42] text-white text-xs font-bold rounded-xl shadow-sm"
+                            >
+                              📝 Quote
+                            </button>
+                            <button
+                              onClick={() => handleOpenEditClientModal(c)}
+                              className="px-3 py-1.5 bg-[#151722] border border-white/10 text-gray-200 text-xs font-bold rounded-xl shadow-sm hover:bg-[#1e2337]/5"
+                            >
+                              ✏️ Edit
+                            </button>
+                          </div>
+                        </div>
                       </div>
-
-                      <div className="flex items-center gap-3">
-                        <span className="px-3 py-1.5 bg-blue-500/20 border border-blue-500/30 text-blue-300 rounded-xl text-xs font-bold flex items-center gap-1 shadow-sm">
-                          <span>📅</span>
-                          <span>{formatDateDisplay(c.next_followup_date)}</span>
-                        </span>
-
-                        <button
-                          onClick={() => handleOpenViewClientModal(c)}
-                          className="px-3 py-1.5 bg-[#151722] border border-white/10 hover:bg-[#202538] rounded-xl text-xs font-bold text-gray-200 shadow-sm cursor-pointer"
-                        >
-                          View Details
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-
-                {generalClients.filter((c) => c.next_followup_date).length === 0 && (
-                  <div className="text-center py-12 text-gray-500 font-semibold">
-                    No follow-ups currently scheduled. Set follow-up dates when editing a client profile.
-                  </div>
+                    ))
                 )}
               </div>
             </div>
           )}
 
-          {/* TAB 5: DUE PAYMENT */}
+          {/* TAB 6: DUE PAYMENT */}
           {activeTab === 'due_payment' && (
             <div className="space-y-6 animate-fade-in">
-              <div className="pb-4 border-b border-white/5">
-                <h2 className="text-lg font-bold text-white">⚠️ Due Payments & Invoicing Follow-ups</h2>
-                <p className="text-xs text-gray-400">
-                  Track pending quotations and accounts with overdue balances.
-                </p>
+              <div className="flex items-center justify-between pb-3 border-b border-white/5">
+                <h3 className="text-base font-bold text-gray-100 flex items-center gap-2">
+                  <span className="text-rose-500 text-lg">⚠️</span>
+                  <span>Due Payments & Quotation Payment Links</span>
+                </h3>
               </div>
-
-              <div className="space-y-3">
-                {generalClients
-                  .filter((c) => c.status === 'Quotation Sent' || c.status === 'Pursuing to Purchase')
-                  .map((c) => (
-                    <div
-                      key={c.id}
-                      className="p-4 bg-amber-500/5 border border-amber-500/20 rounded-2xl shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-xs text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
-                            {c.client_id || `AIMGC${c.id}`}
-                          </span>
-                          <h4 className="font-extrabold text-white text-sm">{c.client_name}</h4>
-                        </div>
-                        <p className="text-xs text-gray-400 mt-1">
-                          Contact: <strong className="text-gray-200">{c.contact_number}</strong> ({c.email}) · Status:{' '}
-                          <span className="font-bold text-amber-400">{c.status}</span>
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => handleViewClientQuotations(c)}
-                          className="px-3.5 py-1.5 bg-[#151722] border border-amber-500/30 hover:bg-amber-500/10 text-amber-300 text-xs font-bold rounded-xl shadow-sm cursor-pointer"
-                        >
-                          View Quotations ({c.quotations_count || c.quotations?.length || 0})
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+              <div className="p-8 text-center text-gray-400 text-xs">
+                All outstanding general client quotations can be sent with direct Razorpay online payment links.
               </div>
             </div>
           )}
 
-          {/* TAB 6: PAYMENT REPORT */}
+          {/* TAB 7: PAYMENT REPORT */}
           {activeTab === 'payment_report' && (
             <div className="space-y-6 animate-fade-in">
-              <div className="pb-4 border-b border-white/5">
-                <h2 className="text-lg font-bold text-white">📑 Payment Logs & Tax Invoices</h2>
-                <p className="text-xs text-gray-400">
-                  Comprehensive audit archive of processed Razorpay online payments and manual offline payment records.
-                </p>
+              <div className="flex items-center justify-between pb-3 border-b border-white/5">
+                <h3 className="text-base font-bold text-gray-100 flex items-center gap-2">
+                  <span className="text-blue-500 text-lg">📑</span>
+                  <span>Payment History & Tax Invoice Archive</span>
+                </h3>
               </div>
-
-              <div className="p-8 text-center bg-[#1a1e2d] border border-white/5 rounded-2xl">
-                <span className="text-3xl block mb-2">📑</span>
-                <p className="font-bold text-white text-sm">All Payment Transactions Recorded</p>
-                <p className="text-xs text-gray-500 mt-1">
-                  Tax invoices and receipts are automatically archived when client payments are confirmed.
-                </p>
+              <div className="p-8 text-center text-gray-400 text-xs">
+                Paid general quotations automatically generate official Tax Invoice PDFs for immediate client download.
               </div>
             </div>
           )}
         </div>
+      </div>
 
-        {/* ── ALL MODALS ── */}
-
-        {/* 1. Add General Client Modal */}
-        {showAddClientModal && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
-            <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden text-gray-200">
-              <div className="p-5 border-b border-white/10 flex items-center justify-between bg-[#1a1e2d]">
-                <h3 className="text-base font-black text-white flex items-center gap-2">
-                  <span>➕ Add General Client</span>
-                </h3>
-                <button
-                  onClick={() => setShowAddClientModal(false)}
-                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-gray-300 flex items-center justify-center font-bold cursor-pointer"
-                >
-                  ✕
-                </button>
+      {/* ============================================================ */}
+      {/* MODAL 1: ADD GENERAL CLIENT MODAL (with Multi-Select Checkbox) */}
+      {/* ============================================================ */}
+      {showAddClientModal && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in">
+          <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-2xl w-full max-w-4xl p-6 text-gray-100 overflow-y-auto max-h-[90vh] space-y-4">
+            <div className="flex justify-between items-center border-b border-white/5 pb-3">
+              <div>
+                <h3 className="text-lg font-black text-white">➕ Create New General Client</h3>
+                <p className="text-xs text-gray-400">Record client details, executive assignments, and required services.</p>
               </div>
-
-              <form onSubmit={handleCreateGeneralClient} className="p-6 overflow-y-auto space-y-4 text-xs">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Client Name *</label>
-                    <input
-                      type="text"
-                      required
-                      value={clientForm.client_name}
-                      onChange={(e) => setClientForm({ ...clientForm, client_name: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Company / Organization</label>
-                    <input
-                      type="text"
-                      value={clientForm.company_name}
-                      onChange={(e) => setClientForm({ ...clientForm, company_name: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Contact Number *</label>
-                    <input
-                      type="text"
-                      required
-                      value={clientForm.contact_number}
-                      onChange={(e) => setClientForm({ ...clientForm, contact_number: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Email Address</label>
-                    <input
-                      type="email"
-                      value={clientForm.email}
-                      onChange={(e) => setClientForm({ ...clientForm, email: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Country</label>
-                    <select
-                      value={clientForm.country_code}
-                      onChange={(e) => setClientForm({ ...clientForm, country_code: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    >
-                      <option value="IN">🇮🇳 India (GST)</option>
-                      <option value="NP">🇳🇵 Nepal (VAT)</option>
-                      <option value="BT">🇧🇹 Bhutan (Sales Tax)</option>
-                      <option value="AE">🇦🇪 UAE</option>
-                      <option value="US">🇺🇸 USA</option>
-                      <option value="GB">🇬🇧 UK</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">GST Supply Type</label>
-                    <select
-                      value={clientForm.gst_type}
-                      onChange={(e) => setClientForm({ ...clientForm, gst_type: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    >
-                      <option value="Intra-State">Intra-State (CGST + SGST)</option>
-                      <option value="Inter-State">Inter-State (IGST)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Client GSTIN / Tax No</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. 07AAAAA0000A1Z5"
-                      value={clientForm.gstin}
-                      onChange={(e) => setClientForm({ ...clientForm, gstin: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Status</label>
-                    <select
-                      value={clientForm.status}
-                      onChange={(e) => setClientForm({ ...clientForm, status: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    >
-                      {STATUS_OPTIONS.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Lead Source</label>
-                    <select
-                      value={clientForm.lead_source}
-                      onChange={(e) => setClientForm({ ...clientForm, lead_source: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    >
-                      {LEAD_SOURCE_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Next Follow-up Date</label>
-                    <input
-                      type="date"
-                      value={clientForm.next_followup_date}
-                      onChange={(e) => setClientForm({ ...clientForm, next_followup_date: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                {/* Software Requirements Tag Multi-Select */}
-                <div className="space-y-2 pt-2 border-t border-white/10">
-                  <label className="font-bold text-gray-300 block">Requested Services / Software Deliverables</label>
-                  <div className="flex flex-wrap gap-1.5 p-2 bg-[#1a1e2d] border border-white/10 rounded-xl min-h-[42px]">
-                    {clientForm.selected_services?.map((srv) => (
-                      <span
-                        key={srv}
-                        className="px-2.5 py-1 bg-[#151722] border border-blue-500/30 text-blue-300 rounded-lg text-xs font-bold flex items-center gap-1 shadow-sm"
-                      >
-                        <span>{srv}</span>
-                        <button
-                          type="button"
-                          onClick={() => removeSelectedService(srv)}
-                          className="text-gray-400 hover:text-rose-400 font-black cursor-pointer"
-                        >
-                          ✕
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-40 overflow-y-auto p-2 border border-white/10 rounded-xl bg-[#1a1e2d]/50">
-                    {generalServices.map((srv) => {
-                      const isSelected = clientForm.selected_services?.includes(srv.name)
-                      return (
-                        <label
-                          key={srv.id}
-                          className={`p-2 rounded-lg border text-xs font-semibold cursor-pointer transition-all flex items-center gap-2 ${
-                            isSelected
-                              ? 'bg-blue-500/20 border-blue-500/50 text-blue-300'
-                              : 'bg-[#151722] border-white/5 text-gray-300 hover:border-white/20'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => toggleServiceSelection(srv.name)}
-                            className="rounded text-[#38b34a]"
-                          />
-                          <span className="truncate">{srv.name}</span>
-                        </label>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                <div className="pt-4 border-t border-white/10 flex items-center justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddClientModal(false)}
-                    className="px-4 py-2 border border-white/10 hover:bg-[#1a1e2d] rounded-xl text-xs font-bold text-gray-300 cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="px-5 py-2 bg-[#38b34a] hover:bg-[#38b34a]/85 text-black rounded-xl text-xs font-bold shadow-md cursor-pointer disabled:opacity-50"
-                  >
-                    {loading ? 'Creating...' : 'Create General Client'}
-                  </button>
-                </div>
-              </form>
+              <button
+                onClick={() => setShowAddClientModal(false)}
+                className="w-8 h-8 rounded-full bg-[#1e2337] hover:bg-[#1e2337]/15 text-gray-400 font-bold flex items-center justify-center transition-colors"
+              >
+                ✕
+              </button>
             </div>
-          </div>
-        )}
 
-        {/* 2. Edit General Client Modal */}
-        {showEditClientModal && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
-            <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden text-gray-200">
-              <div className="p-5 border-b border-white/10 flex items-center justify-between bg-[#1a1e2d]">
-                <h3 className="text-base font-black text-white flex items-center gap-2">
-                  <span>✏️ Edit General Client</span>
-                </h3>
-                <button
-                  onClick={() => setShowEditClientModal(false)}
-                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-gray-300 flex items-center justify-center font-bold cursor-pointer"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <form onSubmit={handleUpdateGeneralClient} className="p-6 overflow-y-auto space-y-4 text-xs">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Client Name *</label>
-                    <input
-                      type="text"
-                      required
-                      value={clientForm.client_name}
-                      onChange={(e) => setClientForm({ ...clientForm, client_name: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Company / Organization</label>
-                    <input
-                      type="text"
-                      value={clientForm.company_name}
-                      onChange={(e) => setClientForm({ ...clientForm, company_name: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Contact Number</label>
-                    <input
-                      type="text"
-                      value={clientForm.contact_number}
-                      onChange={(e) => setClientForm({ ...clientForm, contact_number: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Email Address</label>
-                    <input
-                      type="email"
-                      value={clientForm.email}
-                      onChange={(e) => setClientForm({ ...clientForm, email: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Country</label>
-                    <select
-                      value={clientForm.country_code}
-                      onChange={(e) => setClientForm({ ...clientForm, country_code: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    >
-                      <option value="IN">🇮🇳 India (GST)</option>
-                      <option value="NP">🇳🇵 Nepal (VAT)</option>
-                      <option value="BT">🇧🇹 Bhutan (Sales Tax)</option>
-                      <option value="AE">🇦🇪 UAE</option>
-                      <option value="US">🇺🇸 USA</option>
-                      <option value="GB">🇬🇧 UK</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">GST Supply Type</label>
-                    <select
-                      value={clientForm.gst_type}
-                      onChange={(e) => setClientForm({ ...clientForm, gst_type: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    >
-                      <option value="Intra-State">Intra-State (CGST + SGST)</option>
-                      <option value="Inter-State">Inter-State (IGST)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Client GSTIN / Tax No</label>
-                    <input
-                      type="text"
-                      value={clientForm.gstin}
-                      onChange={(e) => setClientForm({ ...clientForm, gstin: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Status</label>
-                    <select
-                      value={clientForm.status}
-                      onChange={(e) => setClientForm({ ...clientForm, status: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    >
-                      {STATUS_OPTIONS.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Next Follow-up Date</label>
-                    <input
-                      type="date"
-                      value={clientForm.next_followup_date}
-                      onChange={(e) => setClientForm({ ...clientForm, next_followup_date: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="pt-4 border-t border-white/10 flex items-center justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowEditClientModal(false)}
-                    className="px-4 py-2 border border-white/10 hover:bg-[#1a1e2d] rounded-xl text-xs font-bold text-gray-300 cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="px-5 py-2 bg-[#38b34a] hover:bg-[#38b34a]/85 text-black rounded-xl text-xs font-bold shadow-md cursor-pointer disabled:opacity-50"
-                  >
-                    {loading ? 'Saving...' : 'Save Changes'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* 3. View Client Dossier Modal */}
-        {showViewClientModal && viewingClient && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
-            <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-2xl max-w-2xl w-full overflow-hidden text-gray-200">
-              <div className="p-5 border-b border-white/10 flex items-center justify-between bg-[#1a1e2d]">
+            <form onSubmit={handleCreateGeneralClient} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <h3 className="text-base font-black text-white flex items-center gap-2">
-                    <span>Client Dossier: {viewingClient.company_name || viewingClient.client_name}</span>
-                  </h3>
-                  <p className="text-xs text-gray-400 font-mono mt-0.5">ID: {viewingClient.client_id || `AIMGC${viewingClient.id}`}</p>
-                </div>
-                <button
-                  onClick={() => setShowViewClientModal(false)}
-                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-gray-300 flex items-center justify-center font-bold cursor-pointer"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <div className="p-6 space-y-4 text-xs">
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <span className="text-gray-400 font-bold block mb-1">Contact Person:</span>
-                    <span className="font-bold text-white">{viewingClient.contact_person || viewingClient.client_name || 'N/A'}</span>
-                  </div>
-                  <div>
-                    <span className="text-gray-400 font-bold block mb-1">Contact Phone:</span>
-                    <span className="font-bold text-white">{viewingClient.contact_number || 'N/A'}</span>
-                  </div>
-                  <div>
-                    <span className="text-gray-400 font-bold block mb-1">Email:</span>
-                    <span className="font-bold text-white">{viewingClient.email || 'N/A'}</span>
-                  </div>
-                  <div>
-                    <span className="text-gray-400 font-bold block mb-1">Status:</span>
-                    <span className="font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/30">
-                      {viewingClient.status || 'Attended'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-gray-400 font-bold block mb-1">Sold By Executive:</span>
-                    <span className="font-bold text-white">{viewingClient.sold_by_name || viewingClient.sold_by || partnerName}</span>
-                  </div>
-                  <div>
-                    <span className="text-gray-400 font-bold block mb-1">Branch:</span>
-                    <span className="font-bold text-white">{viewingClient.branch_name || 'Head Office'}</span>
-                  </div>
-                </div>
-
-                <div className="pt-3 border-t border-white/10">
-                  <span className="text-gray-400 font-bold block mb-1">Software Deliverables / Requirements:</span>
-                  <p className="font-semibold text-gray-200 bg-[#1a1e2d] p-3 rounded-xl border border-white/5">
-                    {viewingClient.software_requirements || 'None specified'}
-                  </p>
-                </div>
-
-                <div className="pt-4 border-t border-white/10 flex justify-end">
-                  <button
-                    onClick={() => setShowViewClientModal(false)}
-                    className="px-5 py-2 bg-[#1a1e2d] hover:bg-[#22273a] text-white rounded-xl text-xs font-bold border border-white/10 cursor-pointer"
-                  >
-                    Close Dossier
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* 4. Add / Edit General Service Modal */}
-        {showAddServiceModal && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
-            <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-2xl max-w-lg w-full overflow-hidden text-gray-200">
-              <div className="p-5 border-b border-white/10 flex items-center justify-between bg-[#1a1e2d]">
-                <h3 className="text-base font-black text-white">
-                  {editingServiceId ? '✏️ Edit Catalog Service' : '➕ Add Catalog Service'}
-                </h3>
-                <button
-                  onClick={() => setShowAddServiceModal(false)}
-                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-gray-300 flex items-center justify-center font-bold cursor-pointer"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <form onSubmit={handleSaveService} className="p-6 space-y-4 text-xs">
-                <div>
-                  <label className="font-bold text-gray-400 block mb-1">Service Name *</label>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Client Name *</label>
                   <input
                     type="text"
                     required
-                    value={serviceForm.name}
-                    onChange={(e) => setServiceForm({ ...serviceForm, name: e.target.value })}
-                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
+                    placeholder="e.g. Ramesh Kumar"
+                    value={clientForm.client_name}
+                    onChange={(e) => setClientForm({ ...clientForm, client_name: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">HSN / SAC Code</label>
-                    <input
-                      type="text"
-                      value={serviceForm.hsn}
-                      onChange={(e) => setServiceForm({ ...serviceForm, hsn: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="font-bold text-gray-400 block mb-1">Standard Rate (₹)</label>
-                    <input
-                      type="number"
-                      value={serviceForm.selling_price}
-                      onChange={(e) => setServiceForm({ ...serviceForm, selling_price: e.target.value })}
-                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
-                    />
-                  </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Company / Organization</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Ramesh Enterprises Pvt Ltd"
+                    value={clientForm.company_name}
+                    onChange={(e) => setClientForm({ ...clientForm, company_name: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
                 </div>
 
                 <div>
-                  <label className="font-bold text-gray-400 block mb-1">Category</label>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Contact Person</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Mr. Ramesh Kumar"
+                    value={clientForm.contact_person}
+                    onChange={(e) => setClientForm({ ...clientForm, contact_person: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Contact Number *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="+91 9876543210"
+                    value={clientForm.contact_number}
+                    onChange={(e) => setClientForm({ ...clientForm, contact_number: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Alt Contact Number</label>
+                  <input
+                    type="text"
+                    placeholder="Secondary phone"
+                    value={clientForm.alt_contact_number}
+                    onChange={(e) => setClientForm({ ...clientForm, alt_contact_number: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Email Address *</label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="ramesh@company.com"
+                    value={clientForm.email}
+                    onChange={(e) => setClientForm({ ...clientForm, email: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Country</label>
                   <select
-                    value={serviceForm.category}
-                    onChange={(e) => setServiceForm({ ...serviceForm, category: e.target.value })}
-                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:border-[#38b34a] focus:outline-none"
+                    value={clientForm.country_code}
+                    onChange={(e) => setClientForm({ ...clientForm, country_code: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
                   >
-                    <option value="Web Development">Web Development</option>
-                    <option value="Custom Software">Custom Software</option>
-                    <option value="Mobile Application">Mobile Application</option>
-                    <option value="Digital Marketing">Digital Marketing</option>
-                    <option value="Cloud Infrastructure">Cloud Infrastructure</option>
-                    <option value="Maintenance & AMC">Maintenance & AMC</option>
+                    <option value="IN">🇮🇳 India (IN)</option>
+                    <option value="NP">🇳🇵 Nepal (NP)</option>
+                    <option value="BT">🇧🇹 Bhutan (BT)</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="font-bold text-gray-400 block mb-1">Description / Deliverables Scope</label>
-                  <textarea
-                    rows="3"
-                    value={serviceForm.description}
-                    onChange={(e) => setServiceForm({ ...serviceForm, description: e.target.value })}
-                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:border-[#38b34a] focus:outline-none"
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">District / City</label>
+                  <input
+                    type="text"
+                    placeholder="e.g.  Kolkata"
+                    value={clientForm.district}
+                    onChange={(e) => setClientForm({ ...clientForm, district: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
                   />
                 </div>
 
-                <div className="pt-4 border-t border-white/10 flex justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddServiceModal(false)}
-                    className="px-4 py-2 border border-white/10 hover:bg-[#1a1e2d] rounded-xl text-xs font-bold text-gray-300 cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="px-5 py-2 bg-[#38b34a] hover:bg-[#38b34a]/85 text-black rounded-xl text-xs font-bold shadow-md cursor-pointer disabled:opacity-50"
-                  >
-                    {loading ? 'Saving...' : 'Save Service'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* 5. Quotations History List Modal */}
-        {showQuotationsListModal && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
-            <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-2xl max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden text-gray-200">
-              <div className="p-5 border-b border-white/10 flex items-center justify-between bg-[#1a1e2d]">
                 <div>
-                  <h3 className="text-base font-black text-white flex items-center gap-2">
-                    <span>Quotations Built for: {selectedGenClient?.client_name}</span>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">State</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Haryana"
+                    value={clientForm.state}
+                    onChange={(e) => setClientForm({ ...clientForm, state: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Full Street Address</label>
+                  <input
+                    type="text"
+                    placeholder="Plot 45, Industrial Area Phase II"
+                    value={clientForm.address}
+                    onChange={(e) => setClientForm({ ...clientForm, address: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Pin Code</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 122001"
+                    value={clientForm.pin_code}
+                    onChange={(e) => setClientForm({ ...clientForm, pin_code: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">GST Tax Type</label>
+                  <select
+                    value={clientForm.gst_type}
+                    onChange={(e) => setClientForm({ ...clientForm, gst_type: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  >
+                    <option value="Intra-State">Intra-State (CGST + SGST)</option>
+                    <option value="Inter-State">Inter-State (IGST)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">GSTIN Number</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 07AAAAA0000A1Z5"
+                    value={clientForm.gstin}
+                    onChange={(e) => setClientForm({ ...clientForm, gstin: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Lead Source</label>
+                  <select
+                    value={clientForm.lead_source}
+                    onChange={(e) => setClientForm({ ...clientForm, lead_source: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  >
+                    {LEAD_SOURCE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Referred By</label>
+                  <select
+                    value={clientForm.referred_by}
+                    onChange={(e) => setClientForm({ ...clientForm, referred_by: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  >
+                    {REFERRED_BY_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Sold By (Executive)</label>
+                  <select
+                    value={clientForm.sold_by_name}
+                    onChange={(e) => setClientForm({ ...clientForm, sold_by_name: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  >
+                    {SOLD_BY_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Branch Name</label>
+                  <select
+                    value={clientForm.branch_name}
+                    onChange={(e) => setClientForm({ ...clientForm, branch_name: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  >
+                    {BRANCH_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Initial Status</label>
+                  <select
+                    value={clientForm.status}
+                    onChange={(e) => setClientForm({ ...clientForm, status: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  >
+                    {STATUS_OPTIONS.map((st) => (
+                      <option key={st} value={st}>
+                        {STATUS_ICONS[st]} {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Next Follow-up Date</label>
+                  <input
+                    type="date"
+                    value={clientForm.next_followup_date}
+                    onChange={(e) => setClientForm({ ...clientForm, next_followup_date: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                {/* Multi-Select Checkbox Dropdown for Services (Module 3) */}
+                <div className="sm:col-span-3">
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1 flex items-center justify-between">
+                    <span>Select Required Services (Multi-Select Dropdown) *</span>
+                    <span className="text-purple-400 font-bold">
+                      {(clientForm.selected_services || []).length} Selected
+                    </span>
+                  </label>
+
+                  {/* Multi-Select Input Container */}
+                  <div className="relative">
+                    <div
+                      onClick={() => setServiceDropdownOpen(!serviceDropdownOpen)}
+                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl p-2.5 min-h-[46px] cursor-pointer flex flex-wrap items-center gap-1.5 hover:border-purple-500/30 transition-all"
+                    >
+                      {(clientForm.selected_services || []).length > 0 ? (
+                        (clientForm.selected_services || []).map((srv, sIdx) => (
+                          <span
+                            key={sIdx}
+                            className="bg-purple-500/15 text-purple-300 text-xs font-bold px-2.5 py-1 rounded-lg border border-purple-500/30 flex items-center gap-1"
+                          >
+                            <span>{srv}</span>
+                            <button
+                              type="button"
+                              onClick={(ev) => {
+                                ev.stopPropagation()
+                                removeSelectedService(srv)
+                              }}
+                              className="text-purple-400 hover:text-purple-200 font-extrabold text-sm ml-1"
+                            >
+                              ✕
+                            </button>
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-gray-400 text-xs">
+                          Click to choose services from database catalog...
+                        </span>
+                      )}
+                      <span className="ml-auto text-gray-400 text-xs">
+                        {serviceDropdownOpen ? '▲' : '▼'}
+                      </span>
+                    </div>
+
+                    {/* Dropdown Options Popup */}
+                    {serviceDropdownOpen && (
+                      <div className="absolute z-50 left-0 right-0 top-full mt-1 bg-[#151722] border border-white/10 rounded-2xl shadow-xl p-3 space-y-2 animate-fade-in max-h-60 overflow-y-auto">
+                        <input
+                          type="text"
+                          placeholder="Filter services..."
+                          value={serviceSearchTerm}
+                          onChange={(e) => setServiceSearchTerm(e.target.value)}
+                          className="w-full bg-[#1a1e2d] border border-white/10 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:border-purple-500"
+                        />
+
+                        <div className="space-y-1 pt-1">
+                          {generalServices
+                            .filter((s) => !serviceSearchTerm || s.name.toLowerCase().includes(serviceSearchTerm.toLowerCase()))
+                            .map((service) => {
+                              const isChecked = (clientForm.selected_services || []).includes(service.name)
+                              return (
+                                <label
+                                  key={service.id}
+                                  className={`flex items-center gap-2.5 p-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${isChecked ? 'bg-purple-500/10 text-purple-200' : 'hover:bg-[#1e2337]/5 text-gray-200'
+                                    }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={() => toggleServiceSelection(service.name)}
+                                    className="w-4 h-4 rounded text-purple-400 focus:ring-purple-500 accent-purple-600"
+                                  />
+                                  <div className="flex-1 flex justify-between items-center">
+                                    <span>{service.name}</span>
+                                    <span className="text-[10px] text-gray-400 font-mono">
+                                      ₹{(service.selling_price || service.price || 0).toLocaleString('en-IN')}
+                                    </span>
+                                  </div>
+                                </label>
+                              )
+                            })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex gap-3 pt-4 border-t border-white/5 justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowAddClientModal(false)}
+                  className="px-5 py-2.5 border border-white/15 hover:bg-[#1e2337]/10 text-gray-300 font-bold rounded-xl text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="px-6 py-2.5 bg-[#38b34a] hover:bg-[#329f42] text-white font-bold rounded-xl text-xs shadow-md transition-all cursor-pointer"
+                >
+                  {loading ? 'Creating...' : '➕ Create General Client'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* MODAL 2: EDIT GENERAL CLIENT MODAL */}
+      {/* ============================================================ */}
+      {showEditClientModal && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in">
+          <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-2xl w-full max-w-4xl p-6 text-gray-100 overflow-y-auto max-h-[90vh] space-y-4">
+            <div className="flex justify-between items-center border-b border-white/5 pb-3">
+              <div>
+                <h3 className="text-lg font-black text-white">✏️ Edit Client Profile</h3>
+                <p className="text-xs text-gray-400">Update general client details, requirements, executive, and status.</p>
+              </div>
+              <button
+                onClick={() => setShowEditClientModal(false)}
+                className="w-8 h-8 rounded-full bg-[#1e2337] hover:bg-[#1e2337]/15 text-gray-400 font-bold flex items-center justify-center transition-colors"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateGeneralClient} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Client Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={clientForm.client_name}
+                    onChange={(e) => setClientForm({ ...clientForm, client_name: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Company / Organization</label>
+                  <input
+                    type="text"
+                    value={clientForm.company_name}
+                    onChange={(e) => setClientForm({ ...clientForm, company_name: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Contact Person</label>
+                  <input
+                    type="text"
+                    value={clientForm.contact_person}
+                    onChange={(e) => setClientForm({ ...clientForm, contact_person: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Contact Number *</label>
+                  <input
+                    type="text"
+                    required
+                    value={clientForm.contact_number}
+                    onChange={(e) => setClientForm({ ...clientForm, contact_number: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Alt Contact Number</label>
+                  <input
+                    type="text"
+                    value={clientForm.alt_contact_number}
+                    onChange={(e) => setClientForm({ ...clientForm, alt_contact_number: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Email Address *</label>
+                  <input
+                    type="email"
+                    required
+                    value={clientForm.email}
+                    onChange={(e) => setClientForm({ ...clientForm, email: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Country</label>
+                  <select
+                    value={clientForm.country_code}
+                    onChange={(e) => setClientForm({ ...clientForm, country_code: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  >
+                    <option value="IN">🇮🇳 India (IN)</option>
+                    <option value="NP">🇳🇵 Nepal (NP)</option>
+                    <option value="BT">🇧🇹 Bhutan (BT)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">District / City</label>
+                  <input
+                    type="text"
+                    value={clientForm.district}
+                    onChange={(e) => setClientForm({ ...clientForm, district: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">State</label>
+                  <input
+                    type="text"
+                    value={clientForm.state}
+                    onChange={(e) => setClientForm({ ...clientForm, state: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Full Street Address</label>
+                  <input
+                    type="text"
+                    value={clientForm.address}
+                    onChange={(e) => setClientForm({ ...clientForm, address: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Pin Code</label>
+                  <input
+                    type="text"
+                    value={clientForm.pin_code}
+                    onChange={(e) => setClientForm({ ...clientForm, pin_code: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">GST Tax Type</label>
+                  <select
+                    value={clientForm.gst_type}
+                    onChange={(e) => setClientForm({ ...clientForm, gst_type: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  >
+                    <option value="Intra-State">Intra-State (CGST + SGST)</option>
+                    <option value="Inter-State">Inter-State (IGST)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">GSTIN Number</label>
+                  <input
+                    type="text"
+                    value={clientForm.gstin}
+                    onChange={(e) => setClientForm({ ...clientForm, gstin: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Lead Source</label>
+                  <select
+                    value={clientForm.lead_source}
+                    onChange={(e) => setClientForm({ ...clientForm, lead_source: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  >
+                    {LEAD_SOURCE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Referred By</label>
+                  <select
+                    value={clientForm.referred_by}
+                    onChange={(e) => setClientForm({ ...clientForm, referred_by: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  >
+                    {REFERRED_BY_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Sold By (Executive)</label>
+                  <select
+                    value={clientForm.sold_by_name}
+                    onChange={(e) => setClientForm({ ...clientForm, sold_by_name: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  >
+                    {SOLD_BY_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Branch Name</label>
+                  <select
+                    value={clientForm.branch_name}
+                    onChange={(e) => setClientForm({ ...clientForm, branch_name: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  >
+                    {BRANCH_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Client Status</label>
+                  <select
+                    value={clientForm.status}
+                    onChange={(e) => setClientForm({ ...clientForm, status: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  >
+                    {STATUS_OPTIONS.map((st) => (
+                      <option key={st} value={st}>
+                        {STATUS_ICONS[st]} {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Next Follow-up Date</label>
+                  <input
+                    type="date"
+                    value={clientForm.next_followup_date}
+                    onChange={(e) => setClientForm({ ...clientForm, next_followup_date: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-[#38b34a]"
+                  />
+                </div>
+
+                {/* Multi-Select Checkbox Dropdown for Services */}
+                <div className="sm:col-span-3">
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1 flex items-center justify-between">
+                    <span>Select Required Services (Multi-Select Dropdown)</span>
+                    <span className="text-purple-400 font-bold">
+                      {(clientForm.selected_services || []).length} Selected
+                    </span>
+                  </label>
+
+                  <div className="relative">
+                    <div
+                      onClick={() => setServiceDropdownOpen(!serviceDropdownOpen)}
+                      className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl p-2.5 min-h-[46px] cursor-pointer flex flex-wrap items-center gap-1.5 hover:border-purple-500/30 transition-all"
+                    >
+                      {(clientForm.selected_services || []).length > 0 ? (
+                        (clientForm.selected_services || []).map((srv, sIdx) => (
+                          <span
+                            key={sIdx}
+                            className="bg-purple-500/15 text-purple-300 text-xs font-bold px-2.5 py-1 rounded-lg border border-purple-500/30 flex items-center gap-1"
+                          >
+                            <span>{srv}</span>
+                            <button
+                              type="button"
+                              onClick={(ev) => {
+                                ev.stopPropagation()
+                                removeSelectedService(srv)
+                              }}
+                              className="text-purple-400 hover:text-purple-200 font-extrabold text-sm ml-1"
+                            >
+                              ✕
+                            </button>
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-gray-400 text-xs">
+                          Click to choose services from database catalog...
+                        </span>
+                      )}
+                      <span className="ml-auto text-gray-400 text-xs">
+                        {serviceDropdownOpen ? '▲' : '▼'}
+                      </span>
+                    </div>
+
+                    {serviceDropdownOpen && (
+                      <div className="absolute z-50 left-0 right-0 top-full mt-1 bg-[#151722] border border-white/10 rounded-2xl shadow-xl p-3 space-y-2 animate-fade-in max-h-60 overflow-y-auto">
+                        <input
+                          type="text"
+                          placeholder="Filter services..."
+                          value={serviceSearchTerm}
+                          onChange={(e) => setServiceSearchTerm(e.target.value)}
+                          className="w-full bg-[#1a1e2d] border border-white/10 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:border-purple-500"
+                        />
+
+                        <div className="space-y-1 pt-1">
+                          {generalServices
+                            .filter((s) => !serviceSearchTerm || s.name.toLowerCase().includes(serviceSearchTerm.toLowerCase()))
+                            .map((service) => {
+                              const isChecked = (clientForm.selected_services || []).includes(service.name)
+                              return (
+                                <label
+                                  key={service.id}
+                                  className={`flex items-center gap-2.5 p-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${isChecked ? 'bg-purple-500/10 text-purple-200' : 'hover:bg-[#1e2337]/5 text-gray-200'
+                                    }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={() => toggleServiceSelection(service.name)}
+                                    className="w-4 h-4 rounded text-purple-400 focus:ring-purple-500 accent-purple-600"
+                                  />
+                                  <div className="flex-1 flex justify-between items-center">
+                                    <span>{service.name}</span>
+                                    <span className="text-[10px] text-gray-400 font-mono">
+                                      ₹{(service.selling_price || service.price || 0).toLocaleString('en-IN')}
+                                    </span>
+                                  </div>
+                                </label>
+                              )
+                            })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex gap-3 pt-4 border-t border-white/5 justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowEditClientModal(false)}
+                  className="px-5 py-2.5 border border-white/15 hover:bg-[#1e2337]/10 text-gray-300 font-bold rounded-xl text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="px-6 py-2.5 bg-[#38b34a] hover:bg-[#329f42] text-white font-bold rounded-xl text-xs shadow-md transition-all cursor-pointer"
+                >
+                  {loading ? 'Updating...' : '💾 Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* ══ CLIENT DETAILS MODAL (SIDE DRAWER - SaaS Style) ═════════ */}
+      {/* ============================================================ */}
+      <AnimatePresence>
+        {showViewClientModal && viewingClient && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-end">
+            {/* Backdrop */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 0.4 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-[#0f1117]"
+              onClick={() => setShowViewClientModal(false)}
+            />
+
+            {/* Slide-over panel */}
+            <motion.div
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ type: 'tween', duration: 0.3 }}
+              className="relative w-full max-w-xl h-full shadow-2xl flex flex-col justify-between overflow-hidden z-10 bg-[#151722] border-l border-white/10"
+            >
+              {/* Header */}
+              <div className="px-6 py-5 flex items-center justify-between bg-[#1a1e2d] border-b border-white/10">
+                <div>
+                  <span className="text-[9px] font-black text-gray-400 uppercase tracking-widest block mb-1">General Client Dossier</span>
+                  <h3 className="text-lg font-black text-white leading-tight">
+                    {viewingClient.company_name || viewingClient.client_name}
                   </h3>
-                  <p className="text-xs text-gray-400 font-mono">ID: {selectedGenClient?.client_id || `AIMGC${selectedGenClient?.id}`}</p>
+                  <div className="flex items-center gap-2.5 mt-1.5 flex-wrap">
+                    <button
+                      onClick={() => {
+                        navigator.clipboard.writeText(viewingClient.client_id || `GC-${viewingClient.id}`)
+                        setCopiedClientId(true)
+                        setTimeout(() => setCopiedClientId(false), 2000)
+                      }}
+                      title="Click to copy Client ID"
+                      className="flex items-center gap-1 text-[10px] text-blue-400 font-bold font-mono tracking-wider bg-blue-500/10 border border-blue-500/30 px-2 py-0.5 rounded-lg hover:bg-blue-500/100/20 transition-all cursor-pointer"
+                    >
+                      {viewingClient.client_id || `GC-${viewingClient.id}`}
+                      <span className="text-[9px] ml-0.5">{copiedClientId ? '✅' : '📋'}</span>
+                    </button>
+                    <span className="text-slate-300">•</span>
+                    <span className="text-[10px] text-gray-400 font-medium">
+                      Contact: <strong className="text-gray-200">{viewingClient.contact_person || viewingClient.client_name}</strong>
+                    </span>
+                    <span className="text-slate-300">•</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black border uppercase whitespace-nowrap ${STATUS_STYLES[viewingClient.status] || STATUS_STYLES['Attended']
+                      }`}>
+                      {STATUS_ICONS[viewingClient.status]} {viewingClient.status || 'Attended'}
+                    </span>
+                  </div>
                 </div>
                 <button
-                  onClick={() => setShowQuotationsListModal(false)}
-                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-gray-300 flex items-center justify-center font-bold cursor-pointer"
+                  onClick={() => setShowViewClientModal(false)}
+                  className="p-1.5 rounded-lg text-gray-400 hover:text-gray-100 hover:bg-[#1e2337]/10 transition-all cursor-pointer ml-3 flex-shrink-0"
                 >
                   ✕
                 </button>
               </div>
 
-              <div className="p-6 overflow-y-auto space-y-3 text-xs">
-                {selectedClientQuotations && selectedClientQuotations.length > 0 ? (
-                  selectedClientQuotations.map((q) => (
-                    <div
-                      key={q.id}
-                      className="p-4 bg-[#1a1e2d] border border-white/5 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-md hover:border-white/15 transition-all"
+              {/* Dossier Navigation Tabs */}
+              <div className="grid grid-cols-3 gap-2 bg-[#1a1e2d] border-b border-white/10 px-6 py-3 z-10 shrink-0">
+                {[
+                  { id: 'profile', label: 'Company Profile', icon: '🏢' },
+                  { id: 'services', label: 'Requested Services', icon: '📦' },
+                  { id: 'sales', label: 'Sales & Branch', icon: '👤' },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setDossierTab(t.id)}
+                    className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer border ${dossierTab === t.id
+                      ? 'bg-[#1e3e6b] text-white border-[#1e3e6b] shadow-sm'
+                      : 'bg-[#151722] hover:bg-[#1e2337]/5 text-gray-400 border-white/10'
+                      }`}
+                  >
+                    <span>{t.icon}</span>
+                    <span>{t.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              {/* Scrollable body */}
+              <div className="flex-1 overflow-y-auto px-6 py-6 bg-[#151722]">
+                <AnimatePresence mode="wait">
+                  {dossierTab === 'profile' && (
+                    <motion.div
+                      key="profile"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -10 }}
+                      transition={{ duration: 0.15 }}
+                      className="space-y-6"
                     >
                       <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-xs bg-blue-500/20 text-blue-300 border border-blue-500/30 px-2 py-0.5 rounded">
-                            #{q.quotation_number}
-                          </span>
-                          <span className="text-[11px] text-gray-400">📅 {formatDateDisplay(q.quotation_date || q.created_at)}</span>
+                        <h4 className="text-[10px] font-black text-blue-400 uppercase tracking-widest mb-3.5 block font-sans">Client / Company Profile</h4>
+                        <div className="grid grid-cols-2 gap-y-4 gap-x-6 text-[11px]">
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">Client Name</span>
+                            <p className="text-gray-100 font-bold mt-1">{viewingClient.company_name || viewingClient.client_name}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">Contact Person</span>
+                            <p className="text-gray-100 font-medium mt-1">{viewingClient.contact_person || viewingClient.client_name || '—'}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">Email Address</span>
+                            <p className="text-gray-100 font-medium mt-1 select-text">{viewingClient.email || '—'}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">Phone Number</span>
+                            <p className="text-gray-100 font-medium mt-1 select-text">{viewingClient.contact_number || '—'}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">Alternate Phone</span>
+                            <p className="text-gray-100 font-medium mt-1 select-text">{viewingClient.alt_contact_number || '—'}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">GST Type</span>
+                            <p className="text-gray-100 font-medium mt-1">{viewingClient.gst_type || 'Intra-State'}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">GSTIN</span>
+                            <p className="text-gray-100 font-mono font-bold mt-1">{viewingClient.gstin || '—'}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">Country</span>
+                            <p className="text-gray-100 font-medium mt-1 flex items-center gap-1">
+                              <span>{countryFlags[viewingClient.country_code] || '🌐'}</span>
+                              <span>{viewingClient.country_code || 'IN'}</span>
+                            </p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">Registration Date</span>
+                            <p className="text-gray-100 font-medium mt-1">{formatDateDisplay(viewingClient.reg_date || viewingClient.created_at)}</p>
+                          </div>
+                          <div className="col-span-2">
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">Full Address</span>
+                            <p className="text-gray-100 font-medium mt-1 leading-relaxed">
+                              {viewingClient.address
+                                ? `${viewingClient.address}, ${viewingClient.district || ''}, ${viewingClient.state || ''} - ${viewingClient.pin_code || ''}`
+                                : '—'}
+                            </p>
+                          </div>
                         </div>
-                        <p className="text-sm font-black text-white mt-1">
-                          Grand Total: <span className="text-emerald-400 font-mono">₹{Number(q.grand_total || q.total_amount || 0).toLocaleString('en-IN')}</span>
-                        </p>
                       </div>
+                    </motion.div>
+                  )}
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          onClick={() => handleOpenQuotationDoc(q, selectedGenClient)}
-                          className="px-3 py-1.5 bg-[#151722] border border-white/10 hover:bg-[#202538] rounded-xl font-bold text-gray-200 shadow-sm cursor-pointer"
-                        >
-                          📄 View Document
-                        </button>
-                        <button
-                          onClick={() => handleEditQuotation(q, selectedGenClient)}
-                          className="px-3 py-1.5 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 border border-amber-500/30 rounded-xl font-bold shadow-sm cursor-pointer"
-                        >
-                          ✏️ Edit
-                        </button>
-                        <button
-                          onClick={() => handleSendSingleQuotationEmail(q)}
-                          className="px-3 py-1.5 bg-blue-500/20 text-blue-300 hover:bg-blue-500/30 border border-blue-500/30 rounded-xl font-bold shadow-sm cursor-pointer"
-                        >
-                          ✉️ Send Email & Link
-                        </button>
-                        <button
-                          onClick={() => handleOpenPaymentModal(q)}
-                          className="px-3 py-1.5 bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 border border-emerald-500/30 rounded-xl font-bold shadow-sm cursor-pointer"
-                        >
-                          💰 Record Payment
-                        </button>
+                  {dossierTab === 'services' && (
+                    <motion.div
+                      key="services"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -10 }}
+                      transition={{ duration: 0.15 }}
+                      className="space-y-6"
+                    >
+                      <div>
+                        <h4 className="text-[10px] font-black text-blue-400 uppercase tracking-widest mb-3.5 block font-sans">Requested Services & Requirements</h4>
+                        {viewingClient.software_requirements ? (
+                          <div className="space-y-3">
+                            <div className="flex flex-wrap gap-2">
+                              {viewingClient.software_requirements.split(',').map((s, idx) => (
+                                <span
+                                  key={idx}
+                                  className="px-3 py-1.5 bg-purple-500/10 text-purple-200 border border-purple-500/30 rounded-xl text-xs font-bold shadow-sm flex items-center gap-1.5"
+                                >
+                                  <span>📦</span>
+                                  <span>{s.trim()}</span>
+                                </span>
+                              ))}
+                            </div>
+                            <div className="p-4 bg-[#1a1e2d] border border-white/10 rounded-2xl text-xs text-gray-300 space-y-1 mt-4">
+                              <span className="text-[9px] font-bold text-gray-400 uppercase tracking-wider block">Scope Notes</span>
+                              <p className="text-gray-200 font-medium leading-relaxed">
+                                {viewingClient.software_requirements}
+                              </p>
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="text-gray-400 italic text-xs">No specific service requested yet.</p>
+                        )}
                       </div>
-                    </div>
-                  ))
-                ) : (
-                  <div className="text-center py-12 text-gray-500 font-semibold">
-                    No quotations generated for this client yet.
-                  </div>
-                )}
+                    </motion.div>
+                  )}
+
+                  {dossierTab === 'sales' && (
+                    <motion.div
+                      key="sales"
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -10 }}
+                      transition={{ duration: 0.15 }}
+                      className="space-y-6"
+                    >
+                      <div>
+                        <h4 className="text-[10px] font-black text-blue-400 uppercase tracking-widest mb-3.5 block font-sans">Sales & Executive Assignment</h4>
+                        <div className="grid grid-cols-2 gap-y-4 gap-x-6 text-[11px]">
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">Executive (Sold By)</span>
+                            {(() => {
+                              const creator = resolveClientCreator(viewingClient, partnerMap, employeeMap)
+                              return (
+                                <>
+                                  <p className="text-gray-100 font-bold mt-1 flex items-center gap-1">
+                                    <span>👤</span>
+                                    <span>{creator.name}</span>
+                                  </p>
+                                  {(creator.employeeId || creator.partnerId) && (
+                                    <p className="text-[10px] font-mono font-bold text-gray-400 mt-0.5 flex items-center gap-1">
+                                      <span>🆔</span>
+                                      <span className="bg-[#1e2337] text-gray-200 px-1.5 py-0.5 rounded border border-white/10">
+                                        {creator.employeeId ? `Emp ID: ${creator.employeeId}` : `Partner ID: ${creator.partnerId}`}
+                                      </span>
+                                    </p>
+                                  )}
+                                </>
+                              )
+                            })()}
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">Assigned Branch</span>
+                            <p className="text-gray-100 font-medium mt-1 flex items-center gap-1">
+                              <span>🏛️</span>
+                              <span>{viewingClient.branch_name || 'Head Office ( Kolkata)'}</span>
+                            </p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">Lead Source</span>
+                            <p className="text-gray-100 font-medium mt-1">{viewingClient.lead_source || 'Website'}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">Referred By</span>
+                            <p className="text-gray-100 font-medium mt-1">{viewingClient.referred_by || 'Direct'}</p>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">Lifecycle Status</span>
+                            <span className={`inline-block mt-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase border ${STATUS_STYLES[viewingClient.status] || STATUS_STYLES['Attended']
+                              }`}>
+                              {STATUS_ICONS[viewingClient.status]} {viewingClient.status || 'Attended'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider block font-sans">Next Follow-up Date</span>
+                            <p className="text-gray-100 font-bold mt-1 text-blue-300">
+                              📅 {formatDateDisplay(viewingClient.next_followup_date)}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
-            </div>
-          </div>
-        )}
 
-        {/* 6. Commercial Quotation Document Viewer Modal */}
-        {showQuotationDocModal && viewingQuotationDoc && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-sm animate-fade-in print:p-0 print:bg-white print:static">
-            <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-4xl w-full max-h-[96vh] flex flex-col overflow-hidden text-slate-800 print:border-none print:shadow-none print:max-h-none print:w-full print:rounded-none">
-              {/* Modal Top Action Bar */}
-              <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/80 shrink-0 print:hidden">
-                <div className="flex items-center gap-3">
-                  <span className="text-xl">📄</span>
-                  <div>
-                    <h3 className="text-sm font-black text-slate-900">Official Quotation Document</h3>
-                    <p className="text-[11px] text-slate-500 font-mono">
-                      Ref: #{viewingQuotationDoc.quotation_number || `QUO-${viewingQuotationDoc.id}`}
-                    </p>
-                  </div>
-                  <span className="ml-2 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-blue-100 text-blue-700">
-                    {viewingQuotationDoc.status || 'DRAFT'}
-                  </span>
-                </div>
+              {/* Sticky Drawer Footer */}
+              <div className="p-4 bg-[#1a1e2d] border-t border-white/10 flex items-center justify-between gap-3 shrink-0">
+                <button
+                  onClick={() => {
+                    setShowViewClientModal(false)
+                    handleViewClientQuotations(viewingClient)
+                  }}
+                  className="px-3.5 py-2 bg-blue-500/10 hover:bg-blue-500/100/20 text-blue-300 rounded-xl text-xs font-bold border border-blue-500/30 transition-all cursor-pointer flex items-center gap-1"
+                >
+                  <span>📋</span>
+                  <span>Quotations ({viewingClient.quotations_count || viewingClient.quotations?.length || 0})</span>
+                </button>
 
                 <div className="flex items-center gap-2">
                   <button
-                    type="button"
-                    onClick={() => handleEditQuotation(viewingQuotationDoc, viewingQuotationDoc.client)}
-                    className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95"
+                    onClick={() => {
+                      setShowViewClientModal(false)
+                      handleOpenEditClientModal(viewingClient)
+                    }}
+                    className="px-4 py-2 border border-white/15 hover:bg-[#1e2337] text-gray-200 font-bold rounded-xl text-xs transition-all cursor-pointer flex items-center gap-1 shadow-sm"
                   >
                     <span>✏️</span>
-                    <span>Edit Quotation</span>
+                    <span>Edit Client</span>
                   </button>
-
                   <button
-                    type="button"
-                    onClick={handlePrintQuotation}
-                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95"
-                  >
-                    <span>🖨️</span>
-                    <span>Print / Save PDF</span>
-                  </button>
-
-                  <button
-                    type="button"
                     onClick={() => {
-                      const payUrl = viewingQuotationDoc.payment_url || `${window.location.origin}/general-quotation-pay.html?uuid=${viewingQuotationDoc.uuid || ('quotation-' + viewingQuotationDoc.id)}`
-                      navigator.clipboard.writeText(payUrl)
-                      setCopiedPayLink(true)
-                      setTimeout(() => setCopiedPayLink(false), 2500)
+                      setShowViewClientModal(false)
+                      handleOpenQuotationBuilder(viewingClient)
                     }}
-                    className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                    className="px-4 py-2 bg-[#38b34a] hover:bg-[#329f42] text-white font-bold rounded-xl text-xs shadow-md transition-all cursor-pointer flex items-center gap-1"
                   >
-                    <span>{copiedPayLink ? '✅' : '🔗'}</span>
-                    <span>{copiedPayLink ? 'Link Copied!' : 'Copy Pay Link'}</span>
-                  </button>
-
-                  <a
-                    href={viewingQuotationDoc.payment_url || `${window.location.origin}/general-quotation-pay.html?uuid=${viewingQuotationDoc.uuid || ('quotation-' + viewingQuotationDoc.id)}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
-                  >
-                    <span>🌐</span>
-                    <span>Public View</span>
-                  </a>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowQuotationDocModal(false)}
-                    className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center justify-center transition-colors ml-2 cursor-pointer"
-                  >
-                    ✕
+                    <span>📝</span>
+                    <span>Create Quotation</span>
                   </button>
                 </div>
               </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
-              {/* Document Body (A4 Style Paper) */}
-              <div className="flex-1 overflow-y-auto p-3 sm:p-5 bg-slate-100/60 print:p-0 print:bg-white print:overflow-visible font-sans">
-                <div
-                  id="quotation-document-paper"
-                  className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 sm:p-6 md:p-7 space-y-3 sm:space-y-4 print:border-none print:shadow-none print:p-0 max-w-4xl mx-auto"
+      {/* ============================================================ */}
+      {/* MODAL 4: ADD / EDIT SERVICE ENTRY MODAL (Module 1) */}
+      {/* ============================================================ */}
+      {showAddServiceModal && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in">
+          <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-2xl w-full max-w-lg p-6 text-gray-100 space-y-4">
+            <div className="flex justify-between items-center border-b border-white/5 pb-3">
+              <div>
+                <h3 className="text-lg font-black text-purple-200">
+                  {editingServiceId ? '✏️ Edit Service Entry' : '📦 Add Service Entry'}
+                </h3>
+                <p className="text-xs text-gray-400">Manage items in your general service catalog.</p>
+              </div>
+              <button
+                onClick={() => setShowAddServiceModal(false)}
+                className="w-8 h-8 rounded-full bg-[#1e2337] hover:bg-[#1e2337]/15 text-gray-400 font-bold flex items-center justify-center transition-colors"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveService} className="space-y-3.5 text-xs">
+              <div>
+                <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Service Title / Name *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Corporate Informative Website"
+                  value={serviceForm.name}
+                  onChange={(e) => setServiceForm({ ...serviceForm, name: e.target.value })}
+                  className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-purple-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">HSN / SAC Code</label>
+                  <input
+                    type="text"
+                    placeholder="998314"
+                    value={serviceForm.hsn}
+                    onChange={(e) => setServiceForm({ ...serviceForm, hsn: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-gray-100 focus:border-purple-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Billing Unit</label>
+                  <select
+                    value={serviceForm.unit}
+                    onChange={(e) => setServiceForm({ ...serviceForm, unit: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-purple-500"
+                  >
+                    <option value="Unit">Unit</option>
+                    <option value="Setup">Setup</option>
+                    <option value="Month">Month</option>
+                    <option value="Year">Year</option>
+                    <option value="Project">Project</option>
+                    <option value="Hour">Hour</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Standard Selling Price (₹) *</label>
+                  <input
+                    type="number"
+                    required
+                    step="0.01"
+                    placeholder="25000"
+                    value={serviceForm.selling_price}
+                    onChange={(e) => setServiceForm({ ...serviceForm, selling_price: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-purple-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Category</label>
+                  <select
+                    value={serviceForm.category}
+                    onChange={(e) => setServiceForm({ ...serviceForm, category: e.target.value })}
+                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-bold text-gray-100 focus:border-purple-500"
+                  >
+                    <option value="Web Development">Web Development</option>
+                    <option value="Software">Software & ERP</option>
+                    <option value="API Integration">API Integration</option>
+                    <option value="E-Commerce">E-Commerce</option>
+                    <option value="Mobile App">Mobile App</option>
+                    <option value="Maintenance">Maintenance & AMC</option>
+                    <option value="General">General</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Scope & Specifications / Description</label>
+                <textarea
+                  rows="3"
+                  placeholder="Detailed feature list, technical specifications, and inclusions..."
+                  value={serviceForm.description}
+                  onChange={(e) => setServiceForm({ ...serviceForm, description: e.target.value })}
+                  className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3.5 py-2.5 text-xs font-medium text-gray-100 focus:border-purple-500"
+                ></textarea>
+              </div>
+
+              <div className="flex gap-3 pt-3 border-t border-white/5 justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowAddServiceModal(false)}
+                  className="px-4 py-2 border border-white/15 hover:bg-[#1e2337]/10 text-gray-300 font-bold rounded-xl text-xs"
                 >
-                  {/* 1. Proforma Invoice Title at Top Most Position */}
-                  <div className="text-center -mt-1 sm:-mt-2 pt-0 pb-0.5">
-                    <h1 className="text-xs sm:text-sm font-black text-[#1e3e6b] tracking-[0.25em] uppercase font-sans">
-                      PROFORMA INVOICE
-                    </h1>
-                  </div>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="px-5 py-2 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-xl text-xs shadow-md transition-all cursor-pointer"
+                >
+                  {loading ? 'Saving...' : editingServiceId ? '💾 Save Service' : '➕ Add Service'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
-                  {/* 2. Letterhead & Brand Header with Company Logo */}
-                  <div className="flex flex-col sm:flex-row justify-between items-start gap-4 pb-3 sm:pb-4 border-b-2 border-slate-800">
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-3.5">
-                        <img
-                          src={companyLogo}
-                          alt="AIM Digitalise Logo"
-                          className="h-13 sm:h-15 w-auto object-contain shrink-0"
-                        />
-                        <div>
-                          <h2 className="text-lg sm:text-xl font-black text-[#1e3e6b] tracking-tight uppercase leading-tight">
-                            AIM Digitalise Pvt. Ltd.
-                          </h2>
-                          <p className="text-[11px] font-bold text-slate-500">
-                            Digital Nation तो Developed Nation
-                          </p>
-                        </div>
-                      </div>
-                      <div className="text-[10px] text-slate-500 leading-relaxed pt-1">
-                        <p>Corporate Office: #139, 3rd Floor, Rajdanga Main Road, Kolkata - 700107, India</p>
-                        <p>GSTIN: <strong>19ABCCA9672L1Z0</strong> | CIN: <strong>U62013WB2025PTC279684</strong></p>
-                        <p>Email: <span className="text-blue-600">support@aimdigitalise.com</span> | Web: <strong>www.aimdigitalise.com</strong></p>
-                      </div>
-                    </div>
+      {/* ============================================================ */}
+      {/* MODAL 5: CLIENT QUOTATIONS HISTORY MODAL */}
+      {/* ============================================================ */}
+      {showQuotationsListModal && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto animate-fade-in">
+          <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-2xl w-full max-w-6xl max-h-[85vh] sm:max-h-[90vh] flex flex-col text-gray-100 overflow-hidden my-auto">
+            <div className="flex justify-between items-center border-b border-white/5 px-6 py-4 shrink-0 bg-[#151722]">
+              <div>
+                <h3 className="text-lg font-black text-white">📋 Quotations History</h3>
+                <p className="text-xs text-gray-400">
+                  Client: <strong>{selectedGenClient?.client_name}</strong> (ID: {selectedGenClient?.client_id})
+                </p>
+              </div>
+              <button
+                onClick={() => setShowQuotationsListModal(false)}
+                className="w-8 h-8 rounded-full bg-[#1e2337] hover:bg-[#1e2337]/15 text-gray-400 font-bold flex items-center justify-center transition-colors cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
 
-                    <div className="text-left sm:text-right space-y-1.5 bg-slate-50 sm:bg-transparent p-4 sm:p-0 rounded-2xl border sm:border-none border-slate-200 w-full sm:w-auto shrink-0">
-                      <div className="text-xs pt-1 space-y-1">
-                        <div>
-                          <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block font-sans">
-                            QUOTATION NO.
-                          </span>
-                          <p className="font-mono font-black text-[#1e3e6b] text-base">
-                            {viewingQuotationDoc.quotation_number || `QUO-${viewingQuotationDoc.id}`}
-                          </p>
-                        </div>
-                        <p className="text-slate-500 font-medium">
-                          Date: <strong className="text-slate-800">{formatDateDisplay(viewingQuotationDoc.quotation_date)}</strong>
-                        </p>
-                      </div>
-                    </div>
-                  </div>
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 min-h-0">
+              {selectedClientQuotations.length === 0 ? (
+                <div className="p-8 text-center text-gray-400 text-xs">
+                  No quotations generated for this client yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-white/10 rounded-2xl shadow-xs">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 bg-[#1a1e2d] text-gray-400 font-bold uppercase tracking-wider sticky top-0 z-10 shadow-xs">
+                        <th className="px-4 py-3 bg-[#1a1e2d]">QUOTATION NO.</th>
+                        <th className="px-4 py-3 bg-[#1a1e2d]">DATE</th>
+                        <th className="px-4 py-3 bg-[#1a1e2d]">STATUS</th>
+                        <th className="px-4 py-3 bg-[#1a1e2d]">PAYMENT TERMS</th>
+                        <th className="px-4 py-3 text-right bg-[#1a1e2d]">GRAND TOTAL</th>
+                        <th className="px-4 py-3 text-center bg-[#1a1e2d] min-w-[420px]">ACTIONS &amp; INVOICE</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5 text-gray-200 bg-[#151722]">
+                      {selectedClientQuotations.map((q) => {
+                        const calcTotal = () => {
+                          if (!q) return 0
+                          const candidates = [q.grand_total, q.total_amount, q.grandTotal, q.total, q.amount, q.net_amount, q.final_amount]
+                          for (const val of candidates) {
+                            if (val !== undefined && val !== null && !isNaN(Number(val)) && Number(val) > 0) {
+                              return Number(val)
+                            }
+                          }
+                          if (Array.isArray(q.items) && q.items.length > 0) {
+                            return q.items.reduce((sum, item) => {
+                              const qty = Number(item.qty || item.quantity || 1)
+                              const price = Number(item.selling_price || item.price || item.unit_price || 0)
+                              const disc = Number(item.discount_percentage || item.discount || 0)
+                              return sum + Math.round(qty * price * (1 - disc / 100) * 100) / 100
+                            }, 0)
+                          }
+                          return 0
+                        }
 
-                  {/* 3. Client / Billing Information */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 bg-slate-50/80 rounded-2xl p-4 sm:p-5 border border-slate-200/80 text-xs">
-                    <div className="space-y-1">
-                      <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block font-sans">
-                        QUOTATION FOR (BILL TO):
-                      </span>
-                      <h3 className="font-extrabold text-slate-900 text-sm">
-                        {viewingQuotationDoc.client?.company_name || viewingQuotationDoc.client?.client_name || 'Valued Client'}
-                      </h3>
-                      {viewingQuotationDoc.client?.contact_person && (
-                        <p className="text-slate-600 font-medium">
-                          Attn: <strong>{viewingQuotationDoc.client.contact_person}</strong>
-                        </p>
-                      )}
-                      <p className="text-slate-600">{viewingQuotationDoc.client?.email || '—'}</p>
-                      <p className="text-slate-600">{viewingQuotationDoc.client?.contact_number || '—'}</p>
-                      {viewingQuotationDoc.client?.address && (
-                        <p className="text-slate-500 pt-0.5 leading-snug">
-                          {viewingQuotationDoc.client.address}
-                          {viewingQuotationDoc.client.district ? `, ${viewingQuotationDoc.client.district}` : ''}
-                          {viewingQuotationDoc.client.state ? `, ${viewingQuotationDoc.client.state}` : ''}
-                          {viewingQuotationDoc.client.pin_code ? ` - ${viewingQuotationDoc.client.pin_code}` : ''}
-                        </p>
-                      )}
-                      {viewingQuotationDoc.client?.gstin && (
-                        <p className="font-mono text-slate-700 font-bold pt-1">
-                          GSTIN: {viewingQuotationDoc.client.gstin}
-                        </p>
-                      )}
-                    </div>
+                        const totalAmt = calcTotal()
+                        const paymentsList = Array.isArray(q.payments) ? q.payments : []
+                        const totalSettled = paymentsList.reduce((sum, p) => sum + Number(p.amount || 0) + getPaymentTds(p), 0)
+                        const dueAmount = Math.max(0, totalAmt - totalSettled)
+                        const isPaid = q.status === 'paid' || q.is_paid === true || (totalAmt > 0 && dueAmount <= 0.01 && totalSettled > 0)
+                        const isOrderClosed = q.status === 'Order Closed' || q.status === 'order closed' || isPaid || Boolean(q.invoice_number)
+                        const hasInvoice = Boolean(q.invoice_number) || isOrderClosed
+                        const isPartial = !isPaid && totalSettled > 0 && dueAmount > 0.01
 
-                    <div className="space-y-1 sm:border-l sm:border-slate-200 sm:pl-6">
-                      <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block font-sans">
-                        EXECUTIVE & ORDER METADATA:
-                      </span>
-                      <p className="text-slate-700">
-                        Sold / Prepared By: <strong>{viewingQuotationDoc.client?.sold_by_name || 'Partner Sales Team'}</strong>
-                      </p>
-                      <p className="text-slate-700">
-                        Branch: <strong>{viewingQuotationDoc.client?.branch_name || 'Head Office (Kolkata)'}</strong>
-                      </p>
-                      <p className="text-slate-700">
-                        Tax Regime: <strong>{viewingQuotationDoc.gst_type || viewingQuotationDoc.client?.gst_type || 'Intra-State'}</strong>
-                      </p>
-                      <p className="text-slate-700">
-                        Country: <strong>🇮🇳 {viewingQuotationDoc.client?.country_code || 'IN'}</strong>
-                      </p>
-                      {viewingQuotationDoc.po_number && (
-                        <p className="text-slate-700">
-                          PO Number: <strong>{viewingQuotationDoc.po_number}</strong> ({viewingQuotationDoc.po_date || 'N/A'})
-                        </p>
-                      )}
-                    </div>
-                  </div>
+                        return (
+                          <tr key={q.id} className="hover:bg-[#1e2337]/5 transition-colors">
+                            <td className="px-4 py-3 font-mono font-bold text-blue-400">
+                              <div>{q.quotation_number || `QUO-${q.id}`}</div>
+                              {q.invoice_number && (
+                                <div className="text-[10px] text-purple-300 font-mono font-extrabold flex items-center gap-1 mt-0.5">
+                                  <span>🧾</span>
+                                  <span>{q.invoice_number}</span>
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-gray-400">
+                              {q.quotation_date ? String(q.quotation_date).split('T')[0] : 'N/A'}
+                            </td>
+                            <td className="px-4 py-3">
+                              {isPaid ? (
+                                <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 shadow-xs inline-flex items-center gap-1">
+                                  ✅ FULLY PAID
+                                </span>
+                              ) : isPartial ? (
+                                <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase bg-amber-500/10 text-amber-300 border border-amber-500/30 shadow-xs inline-flex items-center gap-1">
+                                  ⏳ PARTIALLY PAID (Due: ₹{dueAmount.toLocaleString('en-IN')})
+                                </span>
+                              ) : isOrderClosed ? (
+                                <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase bg-purple-500/10 text-purple-300 border border-purple-500/30 shadow-xs inline-flex items-center gap-1">
+                                  💼 ORDER CLOSED
+                                </span>
+                              ) : (
+                                <span className="px-2.5 py-1 rounded-full text-[10px] font-black uppercase bg-sky-500/10 text-sky-300 border border-sky-500/30 shadow-xs inline-flex items-center gap-1">
+                                  🎯 PURSUING
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 font-medium text-gray-300">{q.payment_terms || 'Due on Receipt'}</td>
+                            <td className="px-4 py-3 text-right font-black text-emerald-300 text-sm">
+                              ₹{totalAmt.toLocaleString('en-IN')}
+                            </td>
+                            <td className="px-4 py-3 text-center min-w-[420px]">
+                              <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
+                                {/* 1. View Quotation Document */}
+                                <button
+                                  type="button"
+                                  title="View Quotation Document"
+                                  onClick={() => {
+                                    setShowQuotationsListModal(false)
+                                    handleOpenQuotationDoc(q, selectedGenClient)
+                                  }}
+                                  className="px-2.5 py-1.5 bg-[#1e3e6b] hover:bg-[#152e50] text-white rounded-lg text-[11px] font-bold transition-all shadow-sm flex items-center gap-1 cursor-pointer active:scale-95"
+                                >
+                                  <span>👁️</span>
+                                  <span>View Quotation</span>
+                                </button>
 
-                  {/* 4. Scope & Itemized Breakdown Table */}
+                                {/* 2. Generate Invoice or View Invoice Button */}
+                                {!hasInvoice ? (
+                                  <button
+                                    type="button"
+                                    title="Generate Official Tax Invoice & Close Order"
+                                    onClick={() => handleOpenGenerateInvoiceModal(q, selectedGenClient)}
+                                    className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500/100/150 text-white rounded-lg text-[11px] font-bold transition-all shadow-sm flex items-center gap-1 cursor-pointer active:scale-95"
+                                  >
+                                    <span>⚡</span>
+                                    <span>Generate Invoice</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    title="View Official Tax Invoice"
+                                    onClick={() => {
+                                      setShowQuotationsListModal(false)
+                                      handleOpenInvoiceDoc(q, selectedGenClient)
+                                    }}
+                                    className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500/100/150 text-white rounded-lg text-[11px] font-bold transition-all shadow-sm flex items-center gap-1 cursor-pointer active:scale-95"
+                                  >
+                                    <span>📄</span>
+                                    <span>View Invoice</span>
+                                  </button>
+                                )}
+
+                                {/* 3. Record Payment Button (ONLY VISIBLE WHEN ORDER CLOSED!) */}
+                                {isOrderClosed && (
+                                  <button
+                                    type="button"
+                                    title="Record Payment against Invoice (Cash or Direct Bank Transfer)"
+                                    onClick={() => {
+                                      setShowQuotationsListModal(false)
+                                      handleOpenRecordPayment(q, selectedGenClient)
+                                    }}
+                                    className="px-2.5 py-1.5 bg-teal-600 hover:bg-teal-500/100 text-white rounded-lg text-[11px] font-bold transition-all shadow-sm flex items-center gap-1 cursor-pointer active:scale-95"
+                                  >
+                                    <span>💳</span>
+                                    <span>Record Payment</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end p-4 border-t border-white/5 shrink-0 bg-[#1a1e2d]">
+              <button
+                type="button"
+                onClick={() => setShowQuotationsListModal(false)}
+                className="px-5 py-2 border border-white/15 text-gray-300 font-bold rounded-xl text-xs hover:bg-[#1e2337]/10 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* MODAL: GENERATE TAX INVOICE MODAL */}
+      {/* ============================================================ */}
+      {showGenerateInvoiceModal && invoiceTargetQuotation && (
+        <div className="fixed inset-0 z-[145] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in">
+          <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-2xl w-full max-w-md p-6 text-gray-100 space-y-4">
+            <div className="flex justify-between items-center border-b border-white/5 pb-3">
+              <div>
+                <h3 className="text-base font-black text-white flex items-center gap-1.5">
+                  <span>⚡</span>
+                  <span>Generate Tax Invoice</span>
+                </h3>
+                <p className="text-xs text-gray-400">
+                  Against Quotation: <strong className="text-gray-200">{invoiceTargetQuotation.quotation_number || `QUO-${invoiceTargetQuotation.id}`}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGenerateInvoiceModal(false)}
+                className="w-8 h-8 rounded-full bg-[#1e2337] hover:bg-[#1e2337]/15 text-gray-400 font-bold flex items-center justify-center transition-colors cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleGenerateInvoiceSubmit} className="space-y-4 text-xs">
+              {/* Quotation Details Card */}
+              <div className="bg-[#1a1e2d] border border-white/10 rounded-2xl p-4 space-y-2.5">
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-gray-400 font-medium">Client:</span>
+                  <span className="font-bold text-gray-100">
+                    {selectedGenClient?.client_name || selectedGenClient?.company_name || 'General Client'}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center text-xs">
+                  <span className="text-gray-400 font-medium">Quotation Date:</span>
+                  <span className="font-mono text-gray-200">
+                    {invoiceTargetQuotation.quotation_date ? String(invoiceTargetQuotation.quotation_date).split('T')[0] : 'N/A'}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center border-t border-white/10 pt-2 text-sm">
+                  <span className="font-extrabold text-gray-200">Total Invoice Amount:</span>
+                  <span className="font-black text-emerald-300 text-base">
+                    ₹{Number(invoiceTargetQuotation.total_amount || invoiceTargetQuotation.grand_total || 0).toLocaleString('en-IN')}
+                  </span>
+                </div>
+              </div>
+
+              {/* Status of this Quotation */}
+              <div>
+                <label className="text-[11px] font-bold text-gray-200 block mb-1">
+                  Change Status of this Quotation:
+                </label>
+                <select
+                  value={invoiceFormStatus}
+                  onChange={(e) => setInvoiceFormStatus(e.target.value)}
+                  className="w-full bg-[#1a1e2d] border border-white/15 rounded-xl px-3 py-2.5 font-bold text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="Order Closed">Order Closed (Convert to Client)</option>
+                  <option value="Pursuing">Pursuing</option>
+                </select>
+                <p className="text-[10px] text-gray-400 mt-1.5 leading-relaxed bg-blue-500/100/10 p-2.5 rounded-xl border border-blue-500/20">
+                  ℹ️ When set to <strong>Order Closed</strong>, an official Tax Invoice serial number (e.g. <code>AIM-26102026-I0003</code>) will be generated.
+                </p>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-white/5">
+                <button
+                  type="button"
+                  onClick={() => setShowGenerateInvoiceModal(false)}
+                  className="px-4 py-2 border border-white/10 rounded-xl text-xs font-bold text-gray-300 hover:bg-[#1e2337]/5 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={generatingInvoice}
+                  className="px-5 py-2 bg-gradient-to-r from-emerald-600 to-[#38b34a] hover:from-emerald-700 hover:to-[#329f42] text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-md cursor-pointer flex items-center gap-1.5 active:scale-95"
+                >
+                  <span>{generatingInvoice ? '⏳' : '⚡'}</span>
+                  <span>{generatingInvoice ? 'Generating Invoice...' : 'Generate Invoice'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* MODAL: TAX INVOICE DOCUMENT VIEWER MODAL */}
+      {/* ============================================================ */}
+      {showInvoiceDocModal && viewingInvoiceDoc && (
+        <div className="fixed inset-0 z-[140] flex items-center justify-center bg-black/75 backdrop-blur-sm p-2 sm:p-4 overflow-y-auto animate-fade-in print:p-0 print:bg-white">
+          <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col text-gray-100 overflow-hidden print:max-h-none print:shadow-none print:border-none print:rounded-none">
+            {/* Modal Controls Top Bar (Hidden on Print) */}
+            <div className="px-6 py-3.5 bg-[#0f1117] text-white flex items-center justify-between gap-3 shrink-0 print:hidden">
+              <div className="flex items-center gap-2.5">
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-purple-500/100/20 text-purple-300 border border-purple-500/30">
+                  Official Tax Invoice
+                </span>
+                <span className="font-mono text-xs font-bold text-slate-300">
+                  {viewingInvoiceDoc.invoice_number || `INV-${viewingInvoiceDoc.id}`}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handlePrintInvoice}
+                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500/100/150 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95"
+                >
+                  <span>🖨️</span>
+                  <span>Print / Save PDF</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowInvoiceDocModal(false)}
+                  className="w-8 h-8 rounded-full bg-[#1a1d2b] hover:bg-slate-700 text-slate-300 font-bold flex items-center justify-center transition-colors ml-2 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {/* Document Body (A4 Style Paper) */}
+            <div className="flex-1 overflow-y-auto p-3 sm:p-5 bg-slate-100/60 print:p-0 print:bg-white print:overflow-visible font-sans">
+              <div
+                id="users-invoice-document-paper"
+                className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 sm:p-6 md:p-7 space-y-3 sm:space-y-4 print:border-none print:shadow-none print:p-0 max-w-4xl mx-auto"
+              >
+                {/* 1. Tax Invoice Title at Top Most Position */}
+                <div className="text-center -mt-1 sm:-mt-2 pt-0 pb-0.5">
+                  <h1 className="text-xs sm:text-sm font-black text-[#1e3e6b] tracking-[0.25em] uppercase font-sans">
+                    TAX INVOICE
+                  </h1>
+                </div>
+
+                {/* 2. Letterhead & Brand Header with Company Logo */}
+                <div className="flex flex-col sm:flex-row justify-between items-start gap-4 pb-3 sm:pb-4 border-b-2 border-slate-800">
                   <div className="space-y-2">
-                    <span className="text-[10px] font-black text-slate-700 uppercase tracking-wider block">
-                      Scope of Services & Line Items:
-                    </span>
+                    <div className="flex items-center gap-3.5">
+                      <img
+                        src={companyLogo}
+                        alt="AIM Digitalise Logo"
+                        className="h-13 sm:h-15 w-auto object-contain shrink-0"
+                      />
+                      <div>
+                        <h2 className="text-lg sm:text-xl font-black text-[#1e3e6b] tracking-tight uppercase leading-tight">
+                          AIM Digitalise Pvt. Ltd.
+                        </h2>
+                        <p className="text-[11px] font-bold text-slate-500">
+                          Digital Nation तो Developed Nation
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-[10px] text-slate-500 leading-relaxed pt-1">
+                      <p>Corporate Office: #139, 3rd Floor, Rajdanga Main Road, Kolkata - 700107, India</p>
+                      <p>GSTIN: <strong>19ABCCA9672L1Z0</strong> | CIN: <strong>U62013WB2025PTC279684</strong></p>
+                      <p>Email: <span className="text-blue-600">support@aimdigitalise.com</span> | Web: <strong>www.aimdigitalise.com</strong></p>
+                    </div>
+                  </div>
 
-                    <div className="border border-slate-300 rounded-xl overflow-hidden shadow-xs">
+                  <div className="text-left sm:text-right space-y-1.5 bg-slate-50 sm:bg-transparent p-4 sm:p-0 rounded-2xl border sm:border-none border-slate-200 w-full sm:w-auto shrink-0">
+                    <div className="text-xs pt-1 space-y-1">
+                      <div>
+                        <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block font-sans">
+                          INVOICE NO.
+                        </span>
+                        <p className="font-mono font-black text-[#1e3e6b] text-base">
+                          {viewingInvoiceDoc.invoice_number || `INV-${viewingInvoiceDoc.id}`}
+                        </p>
+                      </div>
+                      <p className="text-slate-500 font-medium">
+                        Invoice Date: <strong className="text-slate-800">{formatDateDisplay(viewingInvoiceDoc.invoice_date || viewingInvoiceDoc.quotation_date)}</strong>
+                      </p>
+                      {viewingInvoiceDoc.quotation_number && (
+                        <p className="text-slate-400 text-[10px]">
+                          Quotation Ref: <strong className="text-slate-600 font-mono">{viewingInvoiceDoc.quotation_number}</strong>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. Client / Billing Information */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 bg-slate-50/80 rounded-2xl p-4 sm:p-5 border border-slate-200/80 text-xs">
+                  <div className="space-y-1">
+                    <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block font-sans">
+                      BILLED TO:
+                    </span>
+                    <h3 className="font-extrabold text-slate-900 text-sm">
+                      {viewingInvoiceDoc.client?.company_name || viewingInvoiceDoc.client?.client_name || 'Valued Client'}
+                    </h3>
+                    {viewingInvoiceDoc.client?.contact_person && (
+                      <p className="text-slate-600 font-medium">
+                        Attn: <strong>{viewingInvoiceDoc.client.contact_person}</strong>
+                      </p>
+                    )}
+                    <p className="text-slate-600">{viewingInvoiceDoc.client?.email || '—'}</p>
+                    <p className="text-slate-600">{viewingInvoiceDoc.client?.contact_number || viewingInvoiceDoc.client?.client_phone || '—'}</p>
+                    {viewingInvoiceDoc.client?.address && (
+                      <p className="text-slate-500 pt-0.5 leading-snug">
+                        {viewingInvoiceDoc.client.address}
+                        {viewingInvoiceDoc.client.district ? `, ${viewingInvoiceDoc.client.district}` : ''}
+                        {viewingInvoiceDoc.client.state ? `, ${viewingInvoiceDoc.client.state}` : ''}
+                        {viewingInvoiceDoc.client.pin_code ? ` - ${viewingInvoiceDoc.client.pin_code}` : ''}
+                      </p>
+                    )}
+                    {viewingInvoiceDoc.client?.gstin && (
+                      <p className="font-mono text-slate-700 font-bold pt-1">
+                        GSTIN: {viewingInvoiceDoc.client.gstin}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1 sm:border-l sm:border-slate-200 sm:pl-6">
+                    <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block font-sans">
+                      TAX & METADATA:
+                    </span>
+                    <p className="text-slate-700">
+                      Sold / Prepared By: <strong>{viewingInvoiceDoc.client?.sold_by_name || 'Admin Sales Team'}</strong>
+                    </p>
+                    <p className="text-slate-700">
+                      Branch: <strong>{viewingInvoiceDoc.client?.branch_name || 'Head Office (Kolkata)'}</strong>
+                    </p>
+                    <p className="text-slate-700">
+                      Tax Regime: <strong>{viewingInvoiceDoc.gst_type || viewingInvoiceDoc.client?.gst_type || 'Intra-State'}</strong>
+                    </p>
+                    <p className="text-slate-700">
+                      Country: <strong>{countryFlags[viewingInvoiceDoc.client?.country_code] || '🇮🇳'} {viewingInvoiceDoc.client?.country_code || 'IN'}</strong>
+                    </p>
+                    {viewingInvoiceDoc.po_number && (
+                      <p className="text-slate-700">
+                        PO Number: <strong>{viewingInvoiceDoc.po_number}</strong> ({viewingInvoiceDoc.po_date || 'N/A'})
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* 3. Scope & Itemized Breakdown Table */}
+                <div className="space-y-2">
+                  <span className="text-[10px] font-black text-slate-700 uppercase tracking-wider block">
+                    Scope of Services & Line Items:
+                  </span>
+
+                  <div className="border border-slate-300 rounded-xl overflow-hidden shadow-xs">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-900 text-white font-bold text-[10px] uppercase tracking-wider">
+                          <th className="px-3.5 py-2.5 text-center w-10">#</th>
+                          <th className="px-4 py-2.5 min-w-[280px]">Service Title & Description</th>
+                          <th className="px-2.5 py-2.5 text-center w-16">HSN/SAC</th>
+                          <th className="px-2 py-2.5 text-center w-12">Qty</th>
+                          <th className="px-3 py-2.5 text-right w-20">Rate (₹)</th>
+                          <th className="px-2 py-2.5 text-center w-12">Disc</th>
+                          <th className="px-3.5 py-2.5 text-right w-24">Amount (₹)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 text-slate-800">
+                        {(viewingInvoiceDoc.items || []).map((item, idx) => {
+                          const qty = Number(item.qty || item.quantity || 1)
+                          const price = Number(item.selling_price || item.price || 0)
+                          const disc = Number(item.discount_percentage || item.discount || 0)
+                          const lineTotal = Math.round(qty * price * (1 - disc / 100) * 100) / 100
+
+                          return (
+                            <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                              <td className="px-3.5 py-3 text-center text-slate-400 font-bold">{idx + 1}</td>
+                              <td className="px-4 py-3">
+                                <p className="font-extrabold text-slate-900 leading-snug">
+                                  {item.product_name || item.name || item.service_name || 'Service Item'}
+                                </p>
+                                {item.description && (
+                                  <p className="text-[11px] text-slate-500 font-medium leading-relaxed mt-0.5 whitespace-pre-line">
+                                    {item.description}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="px-2.5 py-3 text-center font-mono text-slate-600">{item.hsn_sac || '998313'}</td>
+                              <td className="px-2 py-3 text-center font-bold text-slate-700">{qty}</td>
+                              <td className="px-3 py-3 text-right font-mono text-slate-700">₹{price.toLocaleString('en-IN')}</td>
+                              <td className="px-2 py-3 text-center text-slate-500">{disc > 0 ? `${disc}%` : '—'}</td>
+                              <td className="px-3.5 py-3 text-right font-mono font-bold text-slate-900">₹{lineTotal.toLocaleString('en-IN')}</td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* 4. Financial Calculations & Bank Details (Ditto as Proforma Invoice) */}
+                <div className="invoice-financials-block grid grid-cols-1 sm:grid-cols-2 gap-5 pt-1" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+                  <div className="space-y-4">
+                    <div className="p-3.5 sm:p-4 bg-blue-50/70 rounded-2xl border border-blue-100 text-xs space-y-2">
+                      <span className="text-[10px] font-black text-blue-700 uppercase tracking-widest block">
+                        Bank Transfer &amp; UPI Details:
+                      </span>
+                      <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                        <div className="text-[11px] text-slate-700 space-y-1 flex-1">
+                          <p>Bank: <strong>State Bank of India</strong></p>
+                          <p>Branch: <strong>SPECIALISED TEA BRANCH</strong></p>
+                          <p>A/C Name: <strong>AIM DIGITALISE PVT LTD</strong></p>
+                          <p>A/C No: <strong>41541042687</strong> | IFSC: <strong>SBIN0015197</strong></p>
+                          <p className="pt-0.5">UPI ID: <strong className="text-blue-700 font-bold">91106425507@ybl</strong></p>
+                        </div>
+                        <div className="flex flex-col items-center p-1.5 bg-white rounded-xl border border-blue-200/80 shadow-xs shrink-0">
+                          <img
+                            src={payQrCode}
+                            alt="UPI Barcode"
+                            className="w-20 h-20 sm:w-24 sm:h-24 object-contain rounded-lg"
+                          />
+                          <span className="text-[8px] font-black text-slate-600 mt-0.5 uppercase tracking-wider text-center">
+                            Scan to Pay (UPI)
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50 rounded-2xl p-4 sm:p-5 border border-slate-200 space-y-2 text-xs">
+                    <div className="flex justify-between text-slate-600 font-medium">
+                      <span>Subtotal:</span>
+                      <span className="font-bold text-slate-800">
+                        ₹{Number(viewingInvoiceDoc.subtotal || 0).toLocaleString('en-IN')}
+                      </span>
+                    </div>
+
+                    {(viewingInvoiceDoc.client?.country_code || 'IN') === 'IN' ? (
+                      (viewingInvoiceDoc.gst_type || 'Intra-State') === 'Intra-State' ? (
+                        <>
+                          <div className="flex justify-between text-slate-500 text-[11px]">
+                            <span>CGST (9%):</span>
+                            <span>₹{Number(viewingInvoiceDoc.cgst || (viewingInvoiceDoc.tax_total / 2) || 0).toLocaleString('en-IN')}</span>
+                          </div>
+                          <div className="flex justify-between text-slate-500 text-[11px]">
+                            <span>SGST (9%):</span>
+                            <span>₹{Number(viewingInvoiceDoc.sgst || (viewingInvoiceDoc.tax_total / 2) || 0).toLocaleString('en-IN')}</span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex justify-between text-slate-500 text-[11px]">
+                          <span>IGST (18%):</span>
+                          <span>₹{Number(viewingInvoiceDoc.igst || viewingInvoiceDoc.tax_total || 0).toLocaleString('en-IN')}</span>
+                        </div>
+                      )
+                    ) : (
+                      <div className="flex justify-between text-slate-500 text-[11px]">
+                        <span>Export Tax (18%):</span>
+                        <span>₹{Number(viewingInvoiceDoc.tax_total || 0).toLocaleString('en-IN')}</span>
+                      </div>
+                    )}
+
+                    <div className="flex justify-between text-slate-700 font-bold border-t border-slate-200 pt-2">
+                      <span>Total Tax:</span>
+                      <span>₹{Number(viewingInvoiceDoc.tax_total || 0).toLocaleString('en-IN')}</span>
+                    </div>
+
+                    <div className="flex justify-between items-center border-t-2 border-slate-800 pt-2.5 text-base font-black text-slate-900">
+                      <span>Invoice Total:</span>
+                      <span className="text-xl text-[#38b34a]">
+                        ₹{Number(viewingInvoiceDoc.grand_total || viewingInvoiceDoc.total_amount || 0).toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Combined Amount in Words & Payment Terms Box (Ditto as Proforma Invoice) */}
+                <div className="p-3.5 bg-slate-50/80 rounded-2xl border border-slate-200 text-xs space-y-2.5">
+                  <div>
+                    <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block">
+                      Amount in Words:
+                    </span>
+                    <p className="font-bold text-slate-800 italic leading-relaxed">
+                      {numberToIndianWords(viewingInvoiceDoc.grand_total || viewingInvoiceDoc.total_amount)}
+                    </p>
+                  </div>
+                  <div className="border-t border-slate-200/80 pt-2">
+                    <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block">
+                      Payment Terms:
+                    </span>
+                    <p className="font-bold text-slate-800 leading-relaxed">
+                      {viewingInvoiceDoc.payment_terms || 'Due on Receipt'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Terms & Signature */}
+                <div className="quotation-terms-signature grid grid-cols-1 sm:grid-cols-3 gap-5 pt-3 border-t border-slate-200 text-xs" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+                  <div className="sm:col-span-2 space-y-1 text-slate-500 text-[10px]">
+                    <span className="font-black text-slate-700 uppercase tracking-wider block">Terms & Conditions:</span>
+                    <ol className="list-decimal pl-4 space-y-0.5">
+                      <li>Payment is due according to the agreed terms mentioned on this invoice.</li>
+                      <li>All cheques / transfers should be drawn in favour of AIM Digitalise Pvt. Ltd.</li>
+                      <li>For any billing inquiries, contact <strong>accounts@aimdigitalise.com</strong>.</li>
+                    </ol>
+                  </div>
+
+                  <div className="quotation-signature-block text-center sm:text-right space-y-1 pt-1" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
+                      For AIM Digitalise Pvt. Ltd.
+                    </span>
+                    <div className="inline-block text-center space-y-1">
+                      <img
+                        src="https://api.nexgn.in/public/signature_1.png"
+                        alt="Boss Signature"
+                        className="h-14 w-auto object-contain mx-auto my-1"
+                        onError={(e) => {
+                          const target = e.currentTarget;
+                          if (target.src.includes('https://api.nexgn.in/public/signature_1.png')) {
+                            target.src = 'https://api.nexgn.in/signature_1.png';
+                          } else if (target.src.includes('https://api.nexgn.in/signature_1.png')) {
+                            target.src = 'http://localhost:8000/signature_1.png';
+                          } else if (target.src.includes('http://localhost:8000/signature_1.png')) {
+                            target.src = '/signature_1.png';
+                          } else {
+                            target.onerror = null;
+                          }
+                        }}
+                      />
+                      <div className="border-t border-slate-400 pt-1 min-w-[140px]">
+                        <span className="font-black text-slate-800 text-xs block">Authorized Signatory</span>
+                        <span className="text-[9px] text-slate-400 block font-medium">Digital Signature & Stamp</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-6 py-3.5 bg-[#1a1e2d] border-t border-white/10 flex items-center justify-between gap-3 shrink-0 print:hidden">
+              <span className="text-xs text-gray-400 font-medium">
+                Tax Invoice generated by AIM Digitalise system.
+              </span>
+              <button
+                onClick={() => setShowInvoiceDocModal(false)}
+                className="px-5 py-2 bg-[#1a1d2b] hover:bg-[#0f1117] text-white font-bold rounded-xl text-xs transition-all shadow-sm cursor-pointer"
+              >
+                Close Invoice
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* MODAL: ENHANCED RECORD MANUAL / PARTIAL PAYMENT MODAL WITH DYNAMIC TDS */}
+      {/* ============================================================ */}
+      {showRecordPaymentModal && paymentQuotation && (() => {
+        const totalQuotationAmount = Number(paymentQuotation.total_amount || paymentQuotation.grand_total || paymentQuotation.amount || 0)
+        const recordedPayments = Array.isArray(paymentQuotation.payments) ? paymentQuotation.payments : []
+        const totalAmountReceived = recordedPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0)
+        const totalTdsRecorded = recordedPayments.reduce((sum, p) => sum + getPaymentTds(p), 0)
+        const totalPreviouslySettled = totalAmountReceived + totalTdsRecorded
+        const currentDueAmount = Math.max(0, totalQuotationAmount - totalPreviouslySettled)
+        const isFullyPaid = totalQuotationAmount > 0 && currentDueAmount <= 0.01
+
+        // Current entry live values
+        const entryReceived = parseFloat(paymentForm.amount) || 0
+        const entryTds = parseFloat(paymentForm.tds_amount) || 0
+        const entryTotalSettled = entryReceived + entryTds
+        const liveOutstandingDue = Math.max(0, currentDueAmount - entryTotalSettled)
+
+        return (
+          <div className="fixed inset-0 z-[150] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto animate-fade-in">
+            <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col text-gray-100 overflow-hidden my-auto">
+              {/* Header */}
+              <div className="flex justify-between items-center border-b border-white/5 px-6 py-4 shrink-0 bg-[#151722]">
+                <div>
+                  <h3 className="text-base font-black text-white flex items-center gap-1.5">
+                    <span>💳</span>
+                    <span>Record Payment against Invoice</span>
+                  </h3>
+                  <p className="text-xs text-gray-400">
+                    Invoice: <strong className="font-mono text-purple-300">{paymentQuotation.invoice_number || paymentQuotation.quotation_number || `INV-${paymentQuotation.id}`}</strong>
+                    {' '} | Client: <strong className="text-gray-200">{selectedGenClient?.client_name || selectedGenClient?.company_name}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowRecordPaymentModal(false)}
+                  className="w-8 h-8 rounded-full bg-[#1e2337] hover:bg-[#1e2337]/15 text-gray-400 font-bold flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-6 space-y-4 text-xs">
+                {/* 3-Card Financial Summary with Live Outstanding */}
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="p-3 bg-[#1a1e2d] border border-white/10 rounded-2xl text-center">
+                    <span className="text-[10px] font-black text-gray-400 uppercase tracking-wider block">Total Invoice</span>
+                    <p className="text-sm font-black text-gray-100 mt-0.5">₹{totalQuotationAmount.toLocaleString('en-IN')}</p>
+                  </div>
+                  <div className="p-3 bg-emerald-500/10/60 border border-emerald-500/30 rounded-2xl text-center">
+                    <span className="text-[10px] font-black text-emerald-400 uppercase tracking-wider block">Total Amount</span>
+                    <p className="text-sm font-black text-emerald-300 mt-0.5">₹{totalPreviouslySettled.toLocaleString('en-IN')}</p>
+                    {totalTdsRecorded > 0 && (
+                      <span className="text-[8.5px] text-emerald-400 block mt-0.5 font-medium">
+                        Rec: ₹{totalAmountReceived.toLocaleString('en-IN')} | TDS: ₹{totalTdsRecorded.toLocaleString('en-IN')}
+                      </span>
+                    )}
+                  </div>
+                  <div className={`p-3 rounded-2xl text-center border ${liveOutstandingDue > 0 ? 'bg-amber-500/100/10 border-amber-500/30' : 'bg-emerald-500/10 border-emerald-500/30'}`}>
+                    <span className={`text-[10px] font-black uppercase tracking-wider block ${liveOutstandingDue > 0 ? 'text-amber-300' : 'text-emerald-300'}`}>
+                      {entryTotalSettled > 0 ? 'Outstanding (Live)' : 'Remaining Due'}
+                    </span>
+                    <p className={`text-sm font-black mt-0.5 ${liveOutstandingDue > 0 ? 'text-rose-400' : 'text-emerald-300'}`}>
+                      ₹{liveOutstandingDue.toLocaleString('en-IN')}
+                    </p>
+                    {entryTotalSettled > 0 && (
+                      <span className="text-[8.5px] text-gray-400 block mt-0.5 font-mono">
+                        Before entry: ₹{currentDueAmount.toLocaleString('en-IN')}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* If Fully Paid Notice */}
+                {isFullyPaid && (
+                  <div className="p-3.5 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl text-emerald-300 flex items-center gap-2 font-bold text-xs">
+                    <span className="text-lg">🎉</span>
+                    <span>This invoice is fully settled! Total ₹{totalQuotationAmount.toLocaleString('en-IN')} has been cleared (Received + TDS) with ₹0 remaining due.</span>
+                  </div>
+                )}
+
+                {/* Payment Entry Form */}
+                {currentDueAmount > 0 && (
+                  <form onSubmit={handleRecordPaymentSubmit} className="space-y-3.5 bg-[#1a1e2d]/80 p-4 rounded-2xl border border-white/10">
+                    <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
+                      <h4 className="text-xs font-black text-gray-100 uppercase tracking-wider">
+                        Record New Installment / Payment:
+                      </h4>
+                      <span className="text-[10px] font-medium text-gray-400 font-mono">
+                        Due: ₹{currentDueAmount.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+
+                    {/* Received Amount & TDS Amount Grid */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-200 flex items-center justify-between mb-1">
+                          <span>Received Amount (₹) <span className="text-rose-500">*</span></span>
+                          <span className="text-[9px] font-normal text-gray-400">Cash / Bank Received</span>
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max={currentDueAmount}
+                          value={paymentForm.amount}
+                          onChange={(e) => handleReceivedAmountChange(e.target.value)}
+                          placeholder="0.00"
+                          className="w-full bg-[#151722] border border-white/15 rounded-xl px-3 py-2 font-black text-sm text-emerald-300 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-200 flex items-center justify-between mb-1">
+                          <span>TDS Deducted (₹)</span>
+                          <span className="text-[9px] font-normal text-purple-400">Optional</span>
+                        </label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={paymentForm.tds_amount}
+                          onChange={(e) => handleTdsChange(e.target.value)}
+                          placeholder="e.g. 200 or 1000"
+                          className="w-full bg-[#151722] border border-white/15 rounded-xl px-3 py-2 font-black text-sm text-purple-300 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Live Auto-Balance Badge */}
+                    <div className="p-2.5 bg-blue-500/100/10 border border-blue-500/30 rounded-xl flex items-center justify-between text-[11px] text-blue-200 font-medium">
+                      <span>
+                        Settlement: <strong className="text-emerald-300">₹{entryReceived.toLocaleString('en-IN')}</strong> (Rec) + <strong className="text-purple-300">₹{entryTds.toLocaleString('en-IN')}</strong> (TDS) = <strong className="text-blue-200 font-bold">₹{entryTotalSettled.toLocaleString('en-IN')}</strong>
+                      </span>
+                      <span>
+                        Live Outstanding: <strong className={liveOutstandingDue > 0 ? 'text-amber-300 font-bold' : 'text-emerald-300 font-bold'}>₹{liveOutstandingDue.toLocaleString('en-IN')}</strong>
+                      </span>
+                    </div>
+
+                    {/* Optional TDS Document Upload (Only shown when TDS > 0) */}
+                    {parseFloat(paymentForm.tds_amount) > 0 && (
+                      <div className="p-3 bg-purple-500/10/60 border border-purple-500/30 rounded-2xl animate-fade-in space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[10px] font-bold text-purple-200 flex items-center gap-1.5">
+                            <span>📎</span>
+                            <span>Upload TDS Certificate / Document (Optional):</span>
+                          </label>
+                          <span className="text-[9px] text-purple-400 font-medium">PDF, JPG, PNG (Max 10MB)</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="file"
+                            id="users-tds-doc-file-input"
+                            accept=".pdf,.jpg,.jpeg,.png"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0] || null
+                              setPaymentForm(f => ({ ...f, tds_document: file }))
+                            }}
+                            className="text-xs text-gray-300 file:mr-2.5 file:py-1 file:px-2.5 file:rounded-xl file:border-0 file:text-[10px] file:font-bold file:bg-purple-600 file:text-white hover:file:bg-purple-700 cursor-pointer"
+                          />
+                          {paymentForm.tds_document && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPaymentForm(f => ({ ...f, tds_document: null }))
+                                const fileInput = document.getElementById('users-tds-doc-file-input')
+                                if (fileInput) fileInput.value = ''
+                              }}
+                              className="text-rose-500 hover:text-rose-300 text-xs font-bold px-2 py-0.5 bg-[#151722] border border-rose-500/30 rounded-lg cursor-pointer"
+                              title="Remove selected document"
+                            >
+                              ✕ Remove
+                            </button>
+                          )}
+                        </div>
+                        {paymentForm.tds_document && (
+                          <p className="text-[10px] text-purple-300 font-medium truncate">
+                            Selected: <strong>{paymentForm.tds_document.name}</strong> ({Math.round(paymentForm.tds_document.size / 1024)} KB)
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-300 block mb-1">
+                          Payment Mode <span className="text-rose-500">*</span>
+                        </label>
+                        <select
+                          value={paymentForm.payment_method}
+                          onChange={(e) => setPaymentForm(f => ({ ...f, payment_method: e.target.value }))}
+                          className="w-full bg-[#151722] border border-white/15 rounded-xl px-3 py-2 font-bold text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        >
+                          <option value="Direct Bank Transfer">Direct Bank Transfer (NEFT / RTGS / IMPS)</option>
+                          <option value="Cash">Cash</option>
+                          <option value="UPI Direct to Bank">UPI Direct to Bank (GPay / PhonePe / Paytm)</option>
+                          <option value="Cheque">Cheque</option>
+                          <option value="Other">Other Direct Pay</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-300 block mb-1">
+                          Reference / UTR / Transaction No.
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. UTR20261027001 or Cash Receipt No"
+                          value={paymentForm.reference_number}
+                          onChange={(e) => setPaymentForm(f => ({ ...f, reference_number: e.target.value }))}
+                          className="w-full bg-[#151722] border border-white/15 rounded-xl px-3 py-2 font-mono font-bold text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-300 block mb-1">
+                          Date & Time of Payment <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={paymentForm.paid_at}
+                          onChange={(e) => setPaymentForm(f => ({ ...f, paid_at: e.target.value }))}
+                          className="w-full bg-[#151722] border border-white/15 rounded-xl px-3 py-2 text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-300 block mb-1">Payment Notes / Remarks</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. 50% advance received via HDFC bank transfer"
+                          value={paymentForm.notes}
+                          onChange={(e) => setPaymentForm(f => ({ ...f, notes: e.target.value }))}
+                          className="w-full bg-[#151722] border border-white/15 rounded-xl px-3 py-2 text-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="submit"
+                        disabled={recordingPayment}
+                        className="px-5 py-2.5 bg-gradient-to-r from-emerald-600 to-[#38b34a] hover:from-emerald-700 hover:to-[#329f42] text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-md cursor-pointer flex items-center gap-1.5 active:scale-95"
+                      >
+                        <span>{recordingPayment ? '⏳' : '💾'}</span>
+                        <span>{recordingPayment ? 'Recording...' : 'Record Payment'}</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Payment Recorded History List */}
+                <div className="space-y-2 pt-1">
+                  <h4 className="text-xs font-black text-gray-100 uppercase tracking-wider flex items-center gap-1.5">
+                    <span>📋</span>
+                    <span>Payment Recorded History:</span>
+                  </h4>
+
+                  {recordedPayments.length === 0 ? (
+                    <div className="p-4 bg-[#1a1e2d] border border-dashed border-white/15 rounded-2xl text-center text-gray-400 text-xs">
+                      No payments recorded yet for this invoice.
+                    </div>
+                  ) : (
+                    <div className="border border-white/10 rounded-2xl overflow-hidden shadow-xs">
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
-                          <tr className="bg-slate-900 text-white font-bold text-[10px] uppercase tracking-wider">
-                            <th className="px-3.5 py-2.5 text-center w-10">#</th>
-                            <th className="px-4 py-2.5 min-w-[280px]">Service Title & Description</th>
-                            <th className="px-2.5 py-2.5 text-center w-16">HSN/SAC</th>
-                            <th className="px-2 py-2.5 text-center w-12">Qty</th>
-                            <th className="px-3 py-2.5 text-right w-20">Rate (₹)</th>
-                            <th className="px-2 py-2.5 text-center w-12">Disc</th>
-                            <th className="px-3.5 py-2.5 text-right w-24">Amount (₹)</th>
+                          <tr className="bg-[#1e2337] text-gray-300 font-bold uppercase tracking-wider text-[10px]">
+                            <th className="px-2.5 py-2 text-center w-7">#</th>
+                            <th className="px-2.5 py-2">Date & Time</th>
+                            <th className="px-2.5 py-2 text-right">Received</th>
+                            <th className="px-2.5 py-2 text-right">TDS</th>
+                            <th className="px-2.5 py-2 text-right">Total Settled</th>
+                            <th className="px-2.5 py-2">Mode</th>
+                            <th className="px-2.5 py-2 text-center">TDS Doc</th>
+                            <th className="px-2.5 py-2">Reference / Transaction No.</th>
+                            <th className="px-2.5 py-2">Notes / Remarks</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-200 text-slate-800">
-                          {(viewingQuotationDoc.items || []).map((item, idx) => {
-                            const qty = Number(item.qty || item.quantity || 1)
-                            const price = Number(item.selling_price || item.price || 0)
-                            const disc = Number(item.discount_percentage || item.discount || 0)
-                            const lineTotal = Math.round(qty * price * (1 - disc / 100) * 100) / 100
+                        <tbody className="divide-y divide-white/5 bg-[#151722]">
+                          {recordedPayments.map((p, pIdx) => {
+                            const pTds = getPaymentTds(p)
+                            const pDoc = getPaymentTdsDoc(p)
+                            const pTotal = Number(p.amount || 0) + pTds
+                            const refNoDisplay = getPaymentRefNo(p)
+                            const notesDisplay = getPaymentNotes(p)
 
                             return (
-                              <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
-                                <td className="px-3.5 py-3 text-center text-slate-400 font-bold">{idx + 1}</td>
-                                <td className="px-4 py-3">
-                                  <p className="font-extrabold text-slate-900 leading-snug">
-                                    {item.product_name || item.name || item.service_name || 'Service Item'}
-                                  </p>
-                                  {(item.description || item.scope || item.details || item.service_description) && (
-                                    <p className="text-[11px] text-slate-500 mt-1 leading-relaxed whitespace-pre-line">
-                                      {item.description || item.scope || item.details || item.service_description}
-                                    </p>
+                              <tr key={p.id || pIdx} className="hover:bg-[#1e2337]/5">
+                                <td className="px-2.5 py-2 text-center font-bold text-gray-400">{pIdx + 1}</td>
+                                <td className="px-2.5 py-2 text-gray-300 font-medium whitespace-nowrap">
+                                  <div>
+                                    {p.created_at ? new Date(p.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : (p.paid_at || 'Recorded')}
+                                  </div>
+                                  <div className="text-[10px] text-gray-400 font-mono mt-0.5">
+                                    {p.created_at ? new Date(p.created_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : ''}
+                                  </div>
+                                </td>
+                                <td className="px-2.5 py-2 text-right font-black text-emerald-300">
+                                  ₹{Number(p.amount || 0).toLocaleString('en-IN')}
+                                </td>
+                                <td className="px-2.5 py-2 text-right font-bold text-purple-300">
+                                  {pTds > 0 ? `₹${pTds.toLocaleString('en-IN')}` : '—'}
+                                </td>
+                                <td className="px-2.5 py-2 text-right font-black text-gray-100">
+                                  ₹{pTotal.toLocaleString('en-IN')}
+                                </td>
+                                <td className="px-2.5 py-2 font-bold text-gray-200">
+                                  {p.payment_method || 'Bank Transfer'}
+                                </td>
+                                <td className="px-2.5 py-2 text-center">
+                                  {pDoc ? (
+                                    <a
+                                      href={getTdsDocUrl(pDoc)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-400 hover:text-purple-300 hover:underline px-2 py-0.5 bg-purple-500/10 rounded-lg border border-purple-500/30"
+                                      title="View / Download TDS Document"
+                                    >
+                                      <span>📄</span>
+                                      <span>View</span>
+                                    </a>
+                                  ) : (
+                                    <span className="text-slate-300 font-mono">—</span>
                                   )}
                                 </td>
-                                <td className="px-3 py-3 text-center font-mono text-[11px] text-slate-600">
-                                  {item.hsn || '998314'}
+                                <td className="px-2.5 py-2 font-mono text-[11px] text-gray-200">
+                                  {refNoDisplay}
                                 </td>
-                                <td className="px-3 py-3 text-center font-bold">
-                                  {qty} <span className="text-[10px] font-normal text-slate-400">{item.unit || 'Unit'}</span>
-                                </td>
-                                <td className="px-3 py-3 text-right font-medium">
-                                  ₹{price.toLocaleString('en-IN')}
-                                </td>
-                                <td className="px-3 py-3 text-center font-medium text-slate-500">
-                                  {disc > 0 ? `${disc}%` : '—'}
-                                </td>
-                                <td className="px-4 py-3 text-right font-black text-slate-900">
-                                  ₹{lineTotal.toLocaleString('en-IN')}
+                                <td className="px-2.5 py-2 text-gray-300 text-[11px] max-w-[180px] truncate" title={notesDisplay !== '—' ? notesDisplay : ''}>
+                                  {notesDisplay}
                                 </td>
                               </tr>
                             )
@@ -3461,321 +5592,666 @@ export default function PartnerGeneralClients() {
                         </tbody>
                       </table>
                     </div>
-                  </div>
-
-                  {/* 5. Financial Calculations & Bank Details */}
-                  <div className="quotation-financials-block grid grid-cols-1 sm:grid-cols-2 gap-5 pt-1" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-                    <div className="space-y-4">
-                      <div className="p-3.5 sm:p-4 bg-blue-50/70 rounded-2xl border border-blue-100 text-xs space-y-2">
-                        <span className="text-[10px] font-black text-blue-700 uppercase tracking-widest block">
-                          Bank Transfer & UPI Details:
-                        </span>
-                        <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-                          <div className="text-[11px] text-slate-700 space-y-1 flex-1">
-                            <p>Bank: <strong>State Bank of India</strong></p>
-                            <p>Branch: <strong>SPECIALISED TEA BRANCH</strong></p>
-                            <p>A/C Name: <strong>AIM DIGITALISE PVT LTD</strong></p>
-                            <p>A/C No: <strong>41541042687</strong> | IFSC: <strong>SBIN0015197</strong></p>
-                            <p className="pt-0.5">UPI ID: <strong className="text-blue-700 font-bold">91106425507@ybl</strong></p>
-                          </div>
-                          <div className="flex flex-col items-center p-1.5 bg-white rounded-xl border border-blue-200/80 shadow-xs shrink-0">
-                            <img
-                              src={payQrCode}
-                              alt="UPI Barcode"
-                              className="w-20 h-20 sm:w-24 sm:h-24 object-contain rounded-lg"
-                            />
-                            <span className="text-[8px] font-black text-slate-600 mt-0.5 uppercase tracking-wider text-center">
-                              Scan to Pay (UPI)
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="bg-slate-50 rounded-2xl p-4 sm:p-5 border border-slate-200 space-y-2 text-xs">
-                      <div className="flex justify-between text-slate-600 font-medium">
-                        <span>Subtotal:</span>
-                        <span className="font-bold text-slate-800">
-                          ₹{Number(viewingQuotationDoc.subtotal || 0).toLocaleString('en-IN')}
-                        </span>
-                      </div>
-
-                      {(viewingQuotationDoc.client?.country_code || 'IN') === 'IN' ? (
-                        (viewingQuotationDoc.gst_type || 'Intra-State') === 'Intra-State' ? (
-                          <>
-                            <div className="flex justify-between text-slate-500 text-[11px]">
-                              <span>CGST (9%):</span>
-                              <span>₹{Number(viewingQuotationDoc.cgst || (viewingQuotationDoc.tax_total / 2) || 0).toLocaleString('en-IN')}</span>
-                            </div>
-                            <div className="flex justify-between text-slate-500 text-[11px]">
-                              <span>SGST (9%):</span>
-                              <span>₹{Number(viewingQuotationDoc.sgst || (viewingQuotationDoc.tax_total / 2) || 0).toLocaleString('en-IN')}</span>
-                            </div>
-                          </>
-                        ) : (
-                          <div className="flex justify-between text-slate-500 text-[11px]">
-                            <span>IGST (18%):</span>
-                            <span>₹{Number(viewingQuotationDoc.igst || viewingQuotationDoc.tax_total || 0).toLocaleString('en-IN')}</span>
-                          </div>
-                        )
-                      ) : (
-                        <div className="flex justify-between text-slate-500 text-[11px]">
-                          <span>Export Tax (18%):</span>
-                          <span>₹{Number(viewingQuotationDoc.tax_total || 0).toLocaleString('en-IN')}</span>
-                        </div>
-                      )}
-
-                      <div className="flex justify-between text-slate-700 font-bold border-t border-slate-200 pt-2">
-                        <span>Total Tax:</span>
-                        <span>₹{Number(viewingQuotationDoc.tax_total || 0).toLocaleString('en-IN')}</span>
-                      </div>
-
-                      <div className="flex justify-between items-center border-t-2 border-slate-800 pt-2.5 text-base font-black text-slate-900">
-                        <span>Grand Total:</span>
-                        <span className="text-xl text-[#38b34a]">
-                          ₹{Number(viewingQuotationDoc.grand_total || viewingQuotationDoc.grandTotal || 0).toLocaleString('en-IN')}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Combined Amount in Words & Payment Terms Box */}
-                  <div className="p-3.5 bg-slate-50/80 rounded-2xl border border-slate-200 text-xs space-y-2.5">
-                    <div>
-                      <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block">
-                        Amount in Words:
-                      </span>
-                      <p className="font-bold text-slate-800 italic leading-relaxed">
-                        {numberToIndianWords(viewingQuotationDoc.grand_total || viewingQuotationDoc.grandTotal)}
-                      </p>
-                    </div>
-                    <div className="border-t border-slate-200/80 pt-2">
-                      <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block">
-                        Payment Terms:
-                      </span>
-                      <p className="font-bold text-slate-800 leading-relaxed">
-                        {viewingQuotationDoc.payment_terms || 'Due on Receipt'}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Annexure Details (Positioned fixed above Terms & Conditions) */}
-                  {(viewingQuotationDoc.anexture === 'YES' || viewingQuotationDoc.anexture_content) && viewingQuotationDoc.anexture_content && (
-                    <div className="quotation-annexure-block p-4 bg-slate-50/80 rounded-2xl border border-slate-200 text-xs space-y-2 mb-4" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-                      <div className="flex items-center gap-1.5 border-b border-slate-200 pb-1.5">
-                        <span className="text-sm">📑</span>
-                        <h4 className="font-black text-slate-800 uppercase tracking-wider text-xs">
-                          ANNEXURE / TECHNICAL SPECIFICATIONS:
-                        </h4>
-                      </div>
-                      <div
-                        className="prose prose-slate max-w-none text-xs text-slate-700 font-medium leading-relaxed [&_h2]:text-sm [&_h2]:font-bold [&_h2]:text-slate-900 [&_h2]:mt-2 [&_h2]:mb-1 [&_h3]:text-xs [&_h3]:font-bold [&_h3]:text-slate-800 [&_h3]:mt-1.5 [&_h3]:mb-1 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-1 [&_p]:my-1"
-                        dangerouslySetInnerHTML={{ __html: viewingQuotationDoc.anexture_content }}
-                      />
-                    </div>
                   )}
-
-                  {/* 6. Terms & Signature */}
-                  <div className="quotation-terms-signature grid grid-cols-1 sm:grid-cols-3 gap-5 pt-3 border-t border-slate-200 text-xs" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-                    <div className="sm:col-span-2 space-y-1 text-slate-500 text-[10px]">
-                      <span className="font-black text-slate-700 uppercase tracking-wider block">Terms & Conditions:</span>
-                      <ol className="list-decimal pl-4 space-y-0.5">
-                        <li>This quotation is valid for 30 days from the date of issuance.</li>
-                        <li>Work commences immediately upon receipt of initial confirmation or advance.</li>
-                        <li>GST/Taxes are calculated based on registered business jurisdiction.</li>
-                        <li>For any inquiries regarding this quotation, contact <strong>support@aimdigitalise.com</strong>.</li>
-                      </ol>
-                    </div>
-
-                    <div className="quotation-signature-block text-center sm:text-right space-y-1 pt-1" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
-                        For AIM Digitalise Pvt. Ltd.
-                      </span>
-                      <div className="inline-block text-center space-y-1">
-                        <img
-                          src="https://api.nexgn.in/public/signature_1.png"
-                          alt="Boss Signature"
-                          className="h-14 w-auto object-contain mx-auto my-1"
-                          onError={(e) => {
-                            const target = e.currentTarget;
-                            if (target.src.includes('https://api.nexgn.in/public/signature_1.png')) {
-                              target.src = 'https://api.nexgn.in/signature_1.png';
-                            } else if (target.src.includes('https://api.nexgn.in/signature_1.png')) {
-                              target.src = 'http://localhost:8000/signature_1.png';
-                            } else if (target.src.includes('http://localhost:8000/signature_1.png')) {
-                              target.src = '/signature_1.png';
-                            } else {
-                              target.onerror = null;
-                            }
-                          }}
-                        />
-                        <div className="border-t border-slate-400 pt-1 min-w-[140px]">
-                          <span className="font-black text-slate-800 text-xs block">Authorized Signatory</span>
-                          <span className="text-[9px] text-slate-400 block font-medium">Digital Signature & Stamp</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
                 </div>
               </div>
 
               {/* Modal Footer */}
-              <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0 print:hidden">
-                <span className="text-xs text-slate-500 font-medium">
-                  Official document format for AIM Digitalise clients & accounting audits.
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setShowQuotationDocModal(false)}
-                    className="px-5 py-2 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-xl text-xs transition-all shadow-sm cursor-pointer"
-                  >
-                    Close Document
-                  </button>
-
-                  {/* WhatsApp Action Icon */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const clientPhone = (viewingQuotationDoc.client?.contact_number || '').replace(/\D/g, '')
-                      const payUrl = viewingQuotationDoc.payment_url || `${window.location.origin}/general-quotation-pay.html?uuid=${viewingQuotationDoc.uuid || ('quotation-' + viewingQuotationDoc.id)}`
-                      const text = encodeURIComponent(
-                        `Hello ${viewingQuotationDoc.client?.client_name || 'Valued Client'},\n\nPlease find your Official Quotation (${viewingQuotationDoc.quotation_number || 'AIM Quotation'}) from AIM Digitalise Pvt. Ltd.\n\nTotal Amount: ₹${Number(viewingQuotationDoc.grand_total || viewingQuotationDoc.grandTotal || 0).toLocaleString('en-IN')}\nView & Pay Online: ${payUrl}\n\nThank you!`
-                      )
-                      const waLink = clientPhone ? `https://wa.me/${clientPhone.length === 10 ? '91' + clientPhone : clientPhone}?text=${text}` : `https://wa.me/?text=${text}`
-                      window.open(waLink, '_blank')
-                    }}
-                    title="Share Quotation via WhatsApp"
-                    aria-label="Share Quotation via WhatsApp"
-                    className="w-8 h-8 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white transition-all shadow-sm flex items-center justify-center cursor-pointer active:scale-95"
-                  >
-                    <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24">
-                      <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981zm11.387-5.464c-.074-.124-.272-.198-.57-.347-.297-.149-1.758-.868-2.031-.967-.272-.099-.47-.149-.669.149-.198.297-.768.967-.941 1.165-.173.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.521.151-.172.2-.296.3-.495.099-.198.05-.372-.025-.521-.075-.148-.669-1.611-.916-2.206-.242-.579-.487-.501-.669-.51l-.57-.01c-.198 0-.52.074-.792.372s-1.04 1.016-1.04 2.479 1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.076 4.487.709.306 1.263.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.695.248-1.29.173-1.414z"/>
-                    </svg>
-                  </button>
-
-                  {/* Email Action Icon */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const clientEmail = viewingQuotationDoc.client?.email || ''
-                      const payUrl = viewingQuotationDoc.payment_url || `${window.location.origin}/general-quotation-pay.html?uuid=${viewingQuotationDoc.uuid || ('quotation-' + viewingQuotationDoc.id)}`
-                      const subject = encodeURIComponent(`Official Quotation: ${viewingQuotationDoc.quotation_number || 'AIM Digitalise'}`)
-                      const body = encodeURIComponent(
-                        `Dear ${viewingQuotationDoc.client?.client_name || 'Client'},\n\nPlease find the details for your quotation ${viewingQuotationDoc.quotation_number || ''}.\n\nTotal Amount: ₹${Number(viewingQuotationDoc.grand_total || viewingQuotationDoc.grandTotal || 0).toLocaleString('en-IN')}\nPayment Terms: ${viewingQuotationDoc.payment_terms || 'Due on Receipt'}\n\nYou can review and pay securely online at:\n${payUrl}\n\nWarm regards,\nAIM Digitalise Pvt. Ltd.\nsupport@aimdigitalise.com`
-                      )
-                      window.location.href = `mailto:${clientEmail}?subject=${subject}&body=${body}`
-                    }}
-                    title="Send Quotation via Email"
-                    aria-label="Send Quotation via Email"
-                    className="w-8 h-8 rounded-xl bg-blue-600 hover:bg-blue-700 text-white transition-all shadow-sm flex items-center justify-center cursor-pointer active:scale-95"
-                  >
-                    <svg className="w-4 h-4 fill-none stroke-current" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect width="20" height="16" x="2" y="4" rx="2"/>
-                      <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
-                    </svg>
-                  </button>
-                </div>
+              <div className="px-6 py-3.5 bg-[#1a1e2d] border-t border-white/10 flex justify-end shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowRecordPaymentModal(false)}
+                  className="px-5 py-2 border border-white/15 text-gray-300 font-bold rounded-xl text-xs hover:bg-[#1e2337]/10 cursor-pointer"
+                >
+                  Close
+                </button>
               </div>
             </div>
           </div>
-        )}
+        )
+      })()}
 
-        {/* 7. Record Manual Payment Modal */}
-        {showPaymentModal && paymentQuotation && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
-            <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-2xl max-w-md w-full overflow-hidden text-gray-200">
-              <div className="p-5 border-b border-white/10 flex items-center justify-between bg-[#1a1e2d]">
-                <h3 className="text-base font-black text-white flex items-center gap-2">
-                  <span>💰 Record Manual Payment</span>
-                </h3>
+      {/* ============================================================ */}
+      {/* MODAL 6: OFFICIAL QUOTATION DOCUMENT VIEWER (Print Ready) */}
+      {/* ============================================================ */}
+      {showQuotationDocModal && viewingQuotationDoc && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 backdrop-blur-sm p-2 sm:p-4 overflow-y-auto animate-fade-in print:p-0 print:bg-white">
+          <div className="bg-[#151722] rounded-3xl border border-white/10 shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col text-gray-100 overflow-hidden print:max-h-none print:shadow-none print:border-none print:rounded-none">
+            {/* Modal Controls Top Bar (Hidden on Print) */}
+            <div className="px-6 py-3.5 bg-[#0f1117] text-white flex items-center justify-between gap-3 shrink-0 print:hidden">
+              <div className="flex items-center gap-2.5">
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/100/20 text-emerald-300 border border-emerald-500/30">
+                  Official Quotation Document
+                </span>
+                <span className="font-mono text-xs font-bold text-slate-300">
+                  {viewingQuotationDoc.quotation_number || `QUO-${viewingQuotationDoc.id}`}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+
                 <button
-                  onClick={() => setShowPaymentModal(false)}
-                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-gray-300 flex items-center justify-center font-bold cursor-pointer"
+                  type="button"
+                  onClick={handlePrintQuotation}
+                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500/100/150 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer active:scale-95"
+                >
+                  <span>🖨️</span>
+                  <span>Print / Save PDF</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowQuotationDocModal(false)}
+                  className="w-8 h-8 rounded-full bg-[#1a1d2b] hover:bg-slate-700 text-slate-300 font-bold flex items-center justify-center transition-colors ml-2 cursor-pointer"
                 >
                   ✕
                 </button>
               </div>
+            </div>
 
-              <form onSubmit={handleRecordPayment} className="p-6 space-y-4 text-xs">
+            {/* Document Body (A4 Style Paper) */}
+            <div className="flex-1 overflow-y-auto p-3 sm:p-5 bg-slate-100/60 print:p-0 print:bg-white print:overflow-visible font-sans">
+              <div
+                id="quotation-document-paper"
+                className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 sm:p-6 md:p-7 space-y-3 sm:space-y-4 print:border-none print:shadow-none print:p-0 max-w-4xl mx-auto"
+              >
+                {/* 1. Proforma Invoice Title at Top Most Position */}
+                <div className="text-center -mt-1 sm:-mt-2 pt-0 pb-0.5">
+                  <h1 className="text-xs sm:text-sm font-black text-[#1e3e6b] tracking-[0.25em] uppercase font-sans">
+                    PROFORMA INVOICE
+                  </h1>
+                </div>
+
+                {/* 2. Letterhead & Brand Header with Company Logo */}
+                <div className="flex flex-col sm:flex-row justify-between items-start gap-4 pb-3 sm:pb-4 border-b-2 border-slate-800">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-3.5">
+                      <img
+                        src={companyLogo}
+                        alt="AIM Digitalise Logo"
+                        className="h-13 sm:h-15 w-auto object-contain shrink-0"
+                      />
+                      <div>
+                        <h2 className="text-lg sm:text-xl font-black text-[#1e3e6b] tracking-tight uppercase leading-tight">
+                          AIM Digitalise Pvt. Ltd.
+                        </h2>
+                        <p className="text-[11px] font-bold text-slate-500">
+                          Digital Nation तो Developed Nation
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-[10px] text-slate-500 leading-relaxed pt-1">
+                      <p>Corporate Office: #139, 3rd Floor, Rajdanga Main Road, Kolkata - 700107, India</p>
+                      <p>GSTIN: <strong>19ABCCA9672L1Z0</strong> | CIN: <strong>U62013WB2025PTC279684</strong></p>
+                      <p>Email: <span className="text-blue-600">support@aimdigitalise.com</span> | Web: <strong>www.aimdigitalise.com</strong></p>
+                    </div>
+                  </div>
+
+                  <div className="text-left sm:text-right space-y-1.5 bg-slate-50 sm:bg-transparent p-4 sm:p-0 rounded-2xl border sm:border-none border-slate-200 w-full sm:w-auto shrink-0">
+                    <div className="text-xs pt-1 space-y-1">
+                      <div>
+                        <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block font-sans">
+                          QUOTATION NO.
+                        </span>
+                        <p className="font-mono font-black text-[#1e3e6b] text-base">
+                          {viewingQuotationDoc.quotation_number || `QUO-${viewingQuotationDoc.id}`}
+                        </p>
+                      </div>
+                      <p className="text-slate-500 font-medium">
+                        Date: <strong className="text-slate-800">{formatDateDisplay(viewingQuotationDoc.quotation_date)}</strong>
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. Client / Billing Information */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 bg-slate-50/80 rounded-2xl p-4 sm:p-5 border border-slate-200/80 text-xs">
+                  <div className="space-y-1">
+                    <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block font-sans">
+                      QUOTATION FOR (BILL TO):
+                    </span>
+                    <h3 className="font-extrabold text-slate-900 text-sm">
+                      {viewingQuotationDoc.client?.company_name || viewingQuotationDoc.client?.client_name || 'Valued Client'}
+                    </h3>
+                    {viewingQuotationDoc.client?.contact_person && (
+                      <p className="text-slate-600 font-medium">
+                        Attn: <strong>{viewingQuotationDoc.client.contact_person}</strong>
+                      </p>
+                    )}
+                    <p className="text-slate-600">{viewingQuotationDoc.client?.email || '—'}</p>
+                    <p className="text-slate-600">{viewingQuotationDoc.client?.contact_number || '—'}</p>
+                    {viewingQuotationDoc.client?.address && (
+                      <p className="text-slate-500 pt-0.5 leading-snug">
+                        {viewingQuotationDoc.client.address}
+                        {viewingQuotationDoc.client.district ? `, ${viewingQuotationDoc.client.district}` : ''}
+                        {viewingQuotationDoc.client.state ? `, ${viewingQuotationDoc.client.state}` : ''}
+                        {viewingQuotationDoc.client.pin_code ? ` - ${viewingQuotationDoc.client.pin_code}` : ''}
+                      </p>
+                    )}
+                    {viewingQuotationDoc.client?.gstin && (
+                      <p className="font-mono text-slate-700 font-bold pt-1">
+                        GSTIN: {viewingQuotationDoc.client.gstin}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1 sm:border-l sm:border-slate-200 sm:pl-6">
+                    <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block font-sans">
+                      EXECUTIVE & ORDER METADATA:
+                    </span>
+                    <p className="text-slate-700">
+                      Sold / Prepared By: <strong>{viewingQuotationDoc.client?.sold_by_name || 'Admin Sales Team'}</strong>
+                    </p>
+                    <p className="text-slate-700">
+                      Branch: <strong>{viewingQuotationDoc.client?.branch_name || 'Head Office ( Kolkata)'}</strong>
+                    </p>
+                    <p className="text-slate-700">
+                      Tax Regime: <strong>{viewingQuotationDoc.gst_type || viewingQuotationDoc.client?.gst_type || 'Intra-State'}</strong>
+                    </p>
+                    <p className="text-slate-700">
+                      Country: <strong>{countryFlags[viewingQuotationDoc.client?.country_code] || '🇮🇳'} {viewingQuotationDoc.client?.country_code || 'IN'}</strong>
+                    </p>
+                    {viewingQuotationDoc.po_number && (
+                      <p className="text-slate-700">
+                        PO Number: <strong>{viewingQuotationDoc.po_number}</strong> ({viewingQuotationDoc.po_date || 'N/A'})
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* 3. Scope & Itemized Breakdown Table */}
+                <div className="space-y-2">
+                  <span className="text-[10px] font-black text-slate-700 uppercase tracking-wider block">
+                    Scope of Services & Line Items:
+                  </span>
+
+                  <div className="border border-slate-300 rounded-xl overflow-hidden shadow-xs">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-900 text-white font-bold text-[10px] uppercase tracking-wider">
+                          <th className="px-3.5 py-2.5 text-center w-10">#</th>
+                          <th className="px-4 py-2.5 min-w-[280px]">Service Title & Description</th>
+                          <th className="px-2.5 py-2.5 text-center w-16">HSN/SAC</th>
+                          <th className="px-2 py-2.5 text-center w-12">Qty</th>
+                          <th className="px-3 py-2.5 text-right w-20">Rate (₹)</th>
+                          <th className="px-2 py-2.5 text-center w-12">Disc</th>
+                          <th className="px-3.5 py-2.5 text-right w-24">Amount (₹)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 text-slate-800">
+                        {(viewingQuotationDoc.items || []).map((item, idx) => {
+                          const qty = Number(item.qty || item.quantity || 1)
+                          const price = Number(item.selling_price || item.price || 0)
+                          const disc = Number(item.discount_percentage || item.discount || 0)
+                          const lineTotal = Math.round(qty * price * (1 - disc / 100) * 100) / 100
+
+                          return (
+                            <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'}>
+                              <td className="px-3.5 py-3 text-center text-slate-400 font-bold">{idx + 1}</td>
+                              <td className="px-4 py-3">
+                                <p className="font-extrabold text-slate-900 leading-snug">
+                                  {item.product_name || item.name || item.service_name || 'Service Item'}
+                                </p>
+                                {(item.description || item.scope || item.details || item.service_description) && (
+                                  <p className="text-[11px] text-slate-500 mt-1 leading-relaxed whitespace-pre-line">
+                                    {item.description || item.scope || item.details || item.service_description}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="px-3 py-3 text-center font-mono text-[11px] text-slate-600">
+                                {item.hsn || '998314'}
+                              </td>
+                              <td className="px-3 py-3 text-center font-bold">
+                                {qty} <span className="text-[10px] font-normal text-slate-400">{item.unit || 'Unit'}</span>
+                              </td>
+                              <td className="px-3 py-3 text-right font-medium">
+                                ₹{price.toLocaleString('en-IN')}
+                              </td>
+                              <td className="px-3 py-3 text-center font-medium text-slate-500">
+                                {disc > 0 ? `${disc}%` : '—'}
+                              </td>
+                              <td className="px-4 py-3 text-right font-black text-slate-900">
+                                ₹{lineTotal.toLocaleString('en-IN')}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* 4. Financial Calculations & Bank Details */}
+                <div className="quotation-financials-block grid grid-cols-1 sm:grid-cols-2 gap-5 pt-1" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+                  <div className="space-y-4">
+                    <div className="p-3.5 sm:p-4 bg-blue-50/70 rounded-2xl border border-blue-100 text-xs space-y-2">
+                      <span className="text-[10px] font-black text-blue-700 uppercase tracking-widest block">
+                        Bank Transfer & UPI Details:
+                      </span>
+                      <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                        <div className="text-[11px] text-slate-700 space-y-1 flex-1">
+                          <p>Bank: <strong>State Bank of India</strong></p>
+                          <p>Branch: <strong>SPECIALISED TEA BRANCH</strong></p>
+                          <p>A/C Name: <strong>AIM DIGITALISE PVT LTD</strong></p>
+                          <p>A/C No: <strong>41541042687</strong> | IFSC: <strong>SBIN0015197</strong></p>
+                          <p className="pt-0.5">UPI ID: <strong className="text-blue-700 font-bold">91106425507@ybl</strong></p>
+                        </div>
+                        <div className="flex flex-col items-center p-1.5 bg-white rounded-xl border border-blue-200/80 shadow-xs shrink-0">
+                          <img
+                            src={payQrCode}
+                            alt="UPI Barcode"
+                            className="w-20 h-20 sm:w-24 sm:h-24 object-contain rounded-lg"
+                          />
+                          <span className="text-[8px] font-black text-slate-600 mt-0.5 uppercase tracking-wider text-center">
+                            Scan to Pay (UPI)
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50 rounded-2xl p-4 sm:p-5 border border-slate-200 space-y-2 text-xs">
+                    <div className="flex justify-between text-slate-600 font-medium">
+                      <span>Subtotal:</span>
+                      <span className="font-bold text-slate-800">
+                        ₹{Number(viewingQuotationDoc.subtotal || 0).toLocaleString('en-IN')}
+                      </span>
+                    </div>
+
+                    {(viewingQuotationDoc.client?.country_code || 'IN') === 'IN' ? (
+                      (viewingQuotationDoc.gst_type || 'Intra-State') === 'Intra-State' ? (
+                        <>
+                          <div className="flex justify-between text-slate-500 text-[11px]">
+                            <span>CGST (9%):</span>
+                            <span>₹{Number(viewingQuotationDoc.cgst || (viewingQuotationDoc.tax_total / 2) || 0).toLocaleString('en-IN')}</span>
+                          </div>
+                          <div className="flex justify-between text-slate-500 text-[11px]">
+                            <span>SGST (9%):</span>
+                            <span>₹{Number(viewingQuotationDoc.sgst || (viewingQuotationDoc.tax_total / 2) || 0).toLocaleString('en-IN')}</span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex justify-between text-slate-500 text-[11px]">
+                          <span>IGST (18%):</span>
+                          <span>₹{Number(viewingQuotationDoc.igst || viewingQuotationDoc.tax_total || 0).toLocaleString('en-IN')}</span>
+                        </div>
+                      )
+                    ) : (
+                      <div className="flex justify-between text-slate-500 text-[11px]">
+                        <span>Export Tax (18%):</span>
+                        <span>₹{Number(viewingQuotationDoc.tax_total || 0).toLocaleString('en-IN')}</span>
+                      </div>
+                    )}
+
+                    <div className="flex justify-between text-slate-700 font-bold border-t border-slate-200 pt-2">
+                      <span>Total Tax:</span>
+                      <span>₹{Number(viewingQuotationDoc.tax_total || 0).toLocaleString('en-IN')}</span>
+                    </div>
+
+                    <div className="flex justify-between items-center border-t-2 border-slate-800 pt-2.5 text-base font-black text-slate-900">
+                      <span>Grand Total:</span>
+                      <span className="text-xl text-[#38b34a]">
+                        ₹{Number(viewingQuotationDoc.grand_total || 0).toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Combined Amount in Words & Payment Terms Box */}
+                <div className="p-3.5 bg-slate-50/80 rounded-2xl border border-slate-200 text-xs space-y-2.5">
+                  <div>
+                    <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block">
+                      Amount in Words:
+                    </span>
+                    <p className="font-bold text-slate-800 italic leading-relaxed">
+                      {numberToIndianWords(viewingQuotationDoc.grand_total || viewingQuotationDoc.grandTotal)}
+                    </p>
+                  </div>
+                  <div className="border-t border-slate-200/80 pt-2">
+                    <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest block">
+                      Payment Terms:
+                    </span>
+                    <p className="font-bold text-slate-800 leading-relaxed">
+                      {viewingQuotationDoc.payment_terms || 'Due on Receipt'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Annexure Details (Positioned fixed above Terms & Conditions) */}
+                {(viewingQuotationDoc.anexture === 'YES' || viewingQuotationDoc.anexture_content) && viewingQuotationDoc.anexture_content && (
+                  <div className="quotation-annexure-block p-4 bg-slate-50/80 rounded-2xl border border-slate-200 text-xs space-y-2 mb-4" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+                    <div className="flex items-center gap-1.5 border-b border-slate-200 pb-1.5">
+                      <span className="text-sm">📑</span>
+                      <h4 className="font-black text-slate-800 uppercase tracking-wider text-xs">
+                        ANNEXURE / TECHNICAL SPECIFICATIONS:
+                      </h4>
+                    </div>
+                    <div
+                      className="prose prose-slate max-w-none text-xs text-slate-700 font-medium leading-relaxed [&_h2]:text-sm [&_h2]:font-bold [&_h2]:text-slate-900 [&_h2]:mt-2 [&_h2]:mb-1 [&_h3]:text-xs [&_h3]:font-bold [&_h3]:text-slate-800 [&_h3]:mt-1.5 [&_h3]:mb-1 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-1 [&_p]:my-1"
+                      dangerouslySetInnerHTML={{ __html: viewingQuotationDoc.anexture_content }}
+                    />
+                  </div>
+                )}
+
+                {/* 5. Terms & Signature */}
+                <div className="quotation-terms-signature grid grid-cols-1 sm:grid-cols-3 gap-5 pt-3 border-t border-slate-200 text-xs" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+                  <div className="sm:col-span-2 space-y-1 text-slate-500 text-[10px]">
+                    <span className="font-black text-slate-700 uppercase tracking-wider block">Terms & Conditions:</span>
+                    <ol className="list-decimal pl-4 space-y-0.5">
+                      <li>This quotation is valid for 30 days from the date of issuance.</li>
+                      <li>Work commences immediately upon receipt of initial confirmation or advance.</li>
+                      <li>GST/Taxes are calculated based on registered business jurisdiction.</li>
+                      <li>For any inquiries regarding this quotation, contact <strong>support@aimdigitalise.com</strong>.</li>
+                    </ol>
+                  </div>
+
+                  <div className="quotation-signature-block text-center sm:text-right space-y-1 pt-1" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
+                      For AIM Digitalise Pvt. Ltd.
+                    </span>
+                    <div className="inline-block text-center space-y-1">
+                      <img
+                        src="https://api.nexgn.in/public/signature_1.png"
+                        alt="Boss Signature"
+                        className="h-14 w-auto object-contain mx-auto my-1"
+                        onError={(e) => {
+                          const target = e.currentTarget;
+                          if (target.src.includes('https://api.nexgn.in/public/signature_1.png')) {
+                            target.src = 'https://api.nexgn.in/signature_1.png';
+                          } else if (target.src.includes('https://api.nexgn.in/signature_1.png')) {
+                            target.src = 'http://localhost:8000/signature_1.png';
+                          } else if (target.src.includes('http://localhost:8000/signature_1.png')) {
+                            target.src = '/signature_1.png';
+                          } else {
+                            target.onerror = null;
+                          }
+                        }}
+                      />
+                      <div className="border-t border-slate-400 pt-1 min-w-[140px]">
+                        <span className="font-black text-slate-800 text-xs block">Authorized Signatory</span>
+                        <span className="text-[9px] text-slate-400 block font-medium">Digital Signature & Stamp</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-6 py-3.5 bg-[#1a1e2d] border-t border-white/10 flex items-center justify-between gap-3 shrink-0 print:hidden">
+              <span className="text-xs text-gray-400 font-medium">
+                Official document format for AIM Digitalise clients & accounting audits.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setShowQuotationDocModal(false)}
+                  className="px-5 py-2 bg-[#1a1d2b] hover:bg-[#0f1117] text-white font-bold rounded-xl text-xs transition-all shadow-sm cursor-pointer"
+                >
+                  Close Document
+                </button>
+
+                {/* WhatsApp Action Icon */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clientPhone = (viewingQuotationDoc.client?.contact_number || '').replace(/\D/g, '')
+                    const payUrl = viewingQuotationDoc.payment_url || `${window.location.origin}/general-quotation-pay.html?uuid=${viewingQuotationDoc.uuid || ('quotation-' + viewingQuotationDoc.id)}`
+                    const text = encodeURIComponent(
+                      `Hello ${viewingQuotationDoc.client?.client_name || 'Valued Client'},\n\nPlease find your Official Quotation (${viewingQuotationDoc.quotation_number || 'AIM Quotation'}) from AIM Digitalise Pvt. Ltd.\n\nTotal Amount: ₹${Number(viewingQuotationDoc.grand_total || 0).toLocaleString('en-IN')}\nView & Pay Online: ${payUrl}\n\nThank you!`
+                    )
+                    const waLink = clientPhone ? `https://wa.me/${clientPhone.length === 10 ? '91' + clientPhone : clientPhone}?text=${text}` : `https://wa.me/?text=${text}`
+                    window.open(waLink, '_blank')
+                  }}
+                  title="Share Quotation via WhatsApp"
+                  aria-label="Share Quotation via WhatsApp"
+                  className="w-8 h-8 rounded-xl bg-emerald-500/100 hover:bg-emerald-600 text-white transition-all shadow-sm flex items-center justify-center cursor-pointer active:scale-95"
+                >
+                  <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24">
+                    <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981zm11.387-5.464c-.074-.124-.272-.198-.57-.347-.297-.149-1.758-.868-2.031-.967-.272-.099-.47-.149-.669.149-.198.297-.768.967-.941 1.165-.173.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.521.151-.172.2-.296.3-.495.099-.198.05-.372-.025-.521-.075-.148-.669-1.611-.916-2.206-.242-.579-.487-.501-.669-.51l-.57-.01c-.198 0-.52.074-.792.372s-1.04 1.016-1.04 2.479 1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.076 4.487.709.306 1.263.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.695.248-1.29.173-1.414z"/>
+                  </svg>
+                </button>
+
+                {/* Email Action Icon */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clientEmail = viewingQuotationDoc.client?.email || ''
+                    const payUrl = viewingQuotationDoc.payment_url || `${window.location.origin}/general-quotation-pay.html?uuid=${viewingQuotationDoc.uuid || ('quotation-' + viewingQuotationDoc.id)}`
+                    const subject = encodeURIComponent(`Official Quotation: ${viewingQuotationDoc.quotation_number || 'AIM Digitalise'}`)
+                    const body = encodeURIComponent(
+                      `Dear ${viewingQuotationDoc.client?.client_name || 'Client'},\n\nPlease find the details for your quotation ${viewingQuotationDoc.quotation_number || ''}.\n\nTotal Amount: ₹${Number(viewingQuotationDoc.grand_total || 0).toLocaleString('en-IN')}\nPayment Terms: ${viewingQuotationDoc.payment_terms || 'Due on Receipt'}\n\nYou can review and pay securely online at:\n${payUrl}\n\nWarm regards,\nAIM Digitalise Pvt. Ltd.\nsupport@aimdigitalise.com`
+                    )
+                    window.location.href = `mailto:${clientEmail}?subject=${subject}&body=${body}`
+                  }}
+                  title="Send Quotation via Email"
+                  aria-label="Send Quotation via Email"
+                  className="w-8 h-8 rounded-xl bg-blue-600 hover:bg-blue-700 text-white transition-all shadow-sm flex items-center justify-center cursor-pointer active:scale-95"
+                >
+                  <svg className="w-4 h-4 fill-none stroke-current" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect width="20" height="16" x="2" y="4" rx="2"/>
+                    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* GENERAL CLIENT FOLLOW-UP MODALS */}
+      {/* ============================================================ */}
+      {showFollowupModal && followupClient && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in">
+          <div className="bg-[#151722] w-full max-w-4xl rounded-3xl shadow-2xl overflow-hidden border border-white/10 flex flex-col max-h-[90vh]">
+            {/* Modal Header */}
+            <div className="px-6 py-4 bg-[#0f1117] text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-blue-500/100/20 text-blue-400 border border-blue-400/30 flex items-center justify-center text-lg font-bold">
+                  📅
+                </div>
                 <div>
-                  <label className="font-bold text-gray-400 block mb-1">Quotation Ref</label>
-                  <input
-                    type="text"
-                    readOnly
-                    value={`#${paymentQuotation.quotation_number}`}
-                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 font-mono font-bold text-gray-300"
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-base font-black text-white">
+                      General Client Follow-Up
+                    </h3>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-500/100/20 text-blue-300 border border-blue-400/30">
+                      {followupClient.client_id}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-400 font-medium">
+                    {followupClient.client_name} {followupClient.company_name ? `• ${followupClient.company_name}` : ''} ({followupClient.contact_number || followupClient.email || 'No Contact Info'})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFollowupModal(false)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#1e2337]/20 text-slate-300 hover:text-white flex items-center justify-center text-lg font-bold transition-all cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Modal Content Body */}
+            <div className="p-6 overflow-y-auto space-y-6 flex-1 bg-[#151722]">
+              {/* Top Section: Log New Follow-up Form */}
+              <form onSubmit={handleSaveFollowup} className="bg-[#1a1e2d] p-5 rounded-2xl border border-white/10 space-y-4 shadow-sm">
+                <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-base">📝</span>
+                    <h4 className="text-sm font-black text-gray-100 uppercase tracking-wider">
+                      Schedule Next Follow-up & Update Status
+                    </h4>
+                  </div>
+                  <span className="text-[11px] text-gray-400 font-medium">
+                    Updates will sync to client record & history log
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Next Followup Date */}
+                  <div>
+                    <label className="block text-xs font-bold text-gray-200 mb-1.5">
+                      Next Follow-up Date <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={followupForm.next_followup_date}
+                      onChange={(e) => setFollowupForm({ ...followupForm, next_followup_date: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl text-xs font-bold border border-white/15 bg-[#151722] text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm"
+                    />
+                  </div>
+
+                  {/* Update Status */}
+                  <div>
+                    <label className="block text-xs font-bold text-gray-200 mb-1.5">
+                      Update Client Status
+                    </label>
+                    <select
+                      value={followupForm.status}
+                      onChange={(e) => setFollowupForm({ ...followupForm, status: e.target.value })}
+                      className="w-full px-3.5 py-2 rounded-xl text-xs font-bold border border-white/15 bg-[#151722] text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm cursor-pointer"
+                    >
+                      {STATUS_OPTIONS.map((st) => (
+                        <option key={st} value={st}>
+                          {STATUS_ICONS[st]} {st}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Remarks / Notes */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-200 mb-1.5">
+                    Follow-up Remarks / Notes
+                  </label>
+                  <textarea
+                    rows={3}
+                    placeholder="Enter details of conversation, client response, requirement updates, or next action items..."
+                    value={followupForm.remarks}
+                    onChange={(e) => setFollowupForm({ ...followupForm, remarks: e.target.value })}
+                    className="w-full px-3.5 py-2 rounded-xl text-xs border border-white/15 bg-[#151722] text-gray-100 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-sm"
                   />
                 </div>
 
-                <div>
-                  <label className="font-bold text-gray-400 block mb-1">Amount Paid (₹) *</label>
-                  <input
-                    type="number"
-                    required
-                    value={paymentForm.payment_amount}
-                    onChange={(e) => setPaymentForm({ ...paymentForm, payment_amount: e.target.value })}
-                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 font-mono font-black text-emerald-400 text-sm focus:border-[#38b34a] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-gray-400 block mb-1">Payment Date</label>
-                  <input
-                    type="date"
-                    required
-                    value={paymentForm.payment_date}
-                    onChange={(e) => setPaymentForm({ ...paymentForm, payment_date: e.target.value })}
-                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 font-bold text-white focus:border-[#38b34a] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-gray-400 block mb-1">Payment Mode</label>
-                  <select
-                    value={paymentForm.payment_mode}
-                    onChange={(e) => setPaymentForm({ ...paymentForm, payment_mode: e.target.value })}
-                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 font-bold text-white focus:border-[#38b34a] focus:outline-none"
-                  >
-                    <option value="Bank Transfer">Bank Transfer (NEFT/RTGS/IMPS)</option>
-                    <option value="UPI">UPI / QR Code</option>
-                    <option value="Cheque">Cheque</option>
-                    <option value="Cash">Cash</option>
-                    <option value="Other">Other</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="font-bold text-gray-400 block mb-1">Transaction Ref / UTR No.</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. UTR12345678"
-                    value={paymentForm.transaction_reference}
-                    onChange={(e) => setPaymentForm({ ...paymentForm, transaction_reference: e.target.value })}
-                    className="w-full bg-[#1a1e2d] border border-white/10 rounded-xl px-3 py-2 font-mono font-bold text-white focus:border-[#38b34a] focus:outline-none"
-                  />
-                </div>
-
-                <div className="pt-4 border-t border-white/10 flex justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowPaymentModal(false)}
-                    className="px-4 py-2 border border-white/10 hover:bg-[#1a1e2d] rounded-xl font-bold text-gray-300 cursor-pointer"
-                  >
-                    Cancel
-                  </button>
+                {/* Submit Row */}
+                <div className="flex items-center justify-end gap-3 pt-2">
                   <button
                     type="submit"
-                    disabled={loading}
-                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold shadow-md cursor-pointer disabled:opacity-50"
+                    disabled={savingFollowup}
+                    className="px-6 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer disabled:opacity-50 flex items-center gap-2 active:scale-95"
                   >
-                    {loading ? 'Recording...' : 'Record Payment'}
+                    {savingFollowup ? (
+                      <>
+                        <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                        <span>Saving Follow-up...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>💾 Save Follow-up Record</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </form>
+
+              {/* Bottom Section: Follow-up History Table */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-base">📜</span>
+                    <h4 className="text-sm font-black text-gray-100 uppercase tracking-wider">
+                      Follow-up History & Activity Logs
+                    </h4>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-gray-200">
+                      {clientFollowupHistory.length} Record{clientFollowupHistory.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                </div>
+
+                {loadingFollowupHistory ? (
+                  <div className="py-8 text-center text-gray-400 text-xs flex items-center justify-center gap-2">
+                    <span className="w-4 h-4 border-2 border-blue-600/30 border-t-blue-600 rounded-full animate-spin" />
+                    <span>Fetching follow-up history from database...</span>
+                  </div>
+                ) : clientFollowupHistory.length === 0 ? (
+                  <div className="p-8 text-center bg-[#1a1e2d] rounded-2xl border border-dashed border-white/15">
+                    <span className="text-2xl block mb-1">📭</span>
+                    <p className="text-xs font-bold text-gray-200">No past follow-up records found</p>
+                    <p className="text-[11px] text-gray-400 mt-0.5">Use the form above to log the first follow-up record for this client.</p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-2xl border border-white/10 bg-[#151722] shadow-sm">
+                    <table className="w-full text-left border-collapse min-w-[650px]">
+                      <thead>
+                        <tr className="bg-[#1e2337] text-gray-200 text-[11px] uppercase tracking-wider font-extrabold border-b border-white/10">
+                          <th className="px-4 py-3 text-center w-12">#</th>
+                          <th className="px-4 py-3">Logged Date & Time</th>
+                          <th className="px-4 py-3">Scheduled Follow-up</th>
+                          <th className="px-4 py-3 text-center">Status</th>
+                          <th className="px-4 py-3">Remarks / Notes</th>
+                          <th className="px-4 py-3 text-center">Logged By</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/10 text-xs">
+                        {clientFollowupHistory.map((h, idx) => (
+                          <tr key={h.id || idx} className="hover:bg-[#1e2337]/5 transition-colors">
+                            <td className="px-4 py-3 text-center font-bold text-gray-400">
+                              {idx + 1}
+                            </td>
+                            <td className="px-4 py-3 font-semibold text-gray-200 whitespace-nowrap">
+                              {h.created_at ? new Date(h.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
+                            </td>
+                            <td className="px-4 py-3 font-bold text-blue-400 whitespace-nowrap">
+                              {h.next_followup_date ? (
+                                <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-300 border border-blue-500/30 text-[11px] inline-flex items-center gap-1">
+                                  📅 {formatDateDisplay(h.next_followup_date)}
+                                </span>
+                              ) : '—'}
+                            </td>
+                            <td className="px-4 py-3 text-center whitespace-nowrap">
+                              <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${STATUS_STYLES[h.status] || STATUS_STYLES['Attended']}`}>
+                                {STATUS_ICONS[h.status] || '👋'} {h.status || 'Attended'}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-gray-300 max-w-xs leading-relaxed">
+                              {h.remarks ? h.remarks : <span className="text-gray-400 italic">No remarks recorded</span>}
+                            </td>
+                            <td className="px-4 py-3 text-center whitespace-nowrap">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#1e2337] text-gray-200 border border-white/15">
+                                👤 {h.created_by || 'Admin'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Modal Footerss */}
+            <div className="px-6 py-3.5 bg-[#1a1e2d] border-t border-white/10 flex items-center justify-between shrink-0">
+              <span className="text-xs text-gray-400 font-medium">
+                General Client Follow-up Records & Status Timeline
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowFollowupModal(false)}
+                className="px-5 py-2 bg-[#1a1d2b] hover:bg-[#0f1117] text-white font-bold rounded-xl text-xs transition-all shadow-sm cursor-pointer"
+              >
+                Close Window
+              </button>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </>
   )
 }
+
+export default PartnerGeneralClients

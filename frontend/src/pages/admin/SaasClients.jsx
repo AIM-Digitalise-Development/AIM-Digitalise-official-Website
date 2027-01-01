@@ -21,6 +21,7 @@ import {
   syncInstituteProDemoZip,
   importClientSchoolDb,
 } from '../../api/admin/partners'
+import { purchaseApi } from '../../api'
 import { isSaasClient } from '../../utils/subscription'
 import { getInvoiceLogoHtml } from '../../utils/invoiceLogo'
 import { useShortNameAvailability } from '../../hooks/useShortNameAvailability'
@@ -797,6 +798,16 @@ const AdminSaasClients = () => {
   const [showIntakeModal, setShowIntakeModal] = useState(false)
   const [intakeSubmitting, setIntakeSubmitting] = useState(false)
   const [intakeSuccessResult, setIntakeSuccessResult] = useState(null)
+  const [rmPartners, setRmPartners] = useState([])
+
+  useEffect(() => {
+    purchaseApi.fetchPartners()
+      .then(result => {
+        const list = Array.isArray(result) ? result : (result?.data || [])
+        if (list.length > 0) setRmPartners(list)
+      })
+      .catch(err => console.error('Could not load partners for intake dropdown:', err))
+  }, [])
 
   const initialIntakeState = {
     client_name: '',
@@ -860,6 +871,10 @@ const AdminSaasClients = () => {
     }
     if (!intakeForm.school_name && !intakeForm.company_name) {
       flashError('Please enter the school or company name.')
+      return
+    }
+    if (!intakeForm.partner_id) {
+      flashError('Please select a Relationship Manager / Partner.')
       return
     }
 
@@ -1700,14 +1715,22 @@ const AdminSaasClients = () => {
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-slate-600 block">Assigned Partner ID (Optional)</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. PIDIN26054 (or leave blank)"
+                      <label className="text-slate-600 block">
+                        Select Relationship Manager <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        required
                         value={intakeForm.partner_id}
-                        onChange={e => setIntakeForm({ ...intakeForm, partner_id: e.target.value.toUpperCase() })}
-                        className={`${inputCls} font-mono`}
-                      />
+                        onChange={e => setIntakeForm({ ...intakeForm, partner_id: e.target.value })}
+                        className={`${inputCls} cursor-pointer`}
+                      >
+                        <option value="">Select RM / Partner</option>
+                        {rmPartners.map(p => (
+                          <option key={p.id} value={p.partner_id}>
+                            {p.partner_name} — {p.partner_id}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                   </div>
                 </div>

@@ -43,6 +43,17 @@ const navItems = [
     ),
   },
   {
+    path: ROUTES.PARTNER.SAAS_CLIENTS,
+    label: 'SaaS Based Clients',
+    icon: (
+      <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+        <circle cx="9" cy="8" r="3.5" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="M4 18c0-2.5 2.2-4.5 5-4.5s5 2 5 4.5" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="M16 11h5m-2.5-2.5v5" />
+      </svg>
+    ),
+  },
+  {
     path: ROUTES.PARTNER.ORDERS,
     label: 'Subscription Clients',
     icon: (
@@ -171,7 +182,7 @@ const PartnerLayout = () => {
   const isActive = (path) => location.pathname === path
 
   return (
-    <div className="flex h-screen w-screen bg-[#0f1117] overflow-hidden select-none">
+    <div className="flex h-screen w-screen bg-[#0f1117] overflow-hidden select-none" style={{ colorScheme: 'dark' }}>
       {/* Logout Confirmation Modal */}
       {isLogoutModalOpen && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">

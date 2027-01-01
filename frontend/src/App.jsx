@@ -52,7 +52,8 @@ import AdminProposals from './pages/admin/Proposals'
 import PartnerLogin from './pages/partner/Login'
 import PartnerRegister from './pages/partner/Register'
 import PartnerDashboard from './pages/partner/Dashboard'
-import PartnerOrders from './pages/partner/Orders'
+import PartnerSaasClients from './pages/partner/SaasClients'
+import PartnerSubscribedClients from './pages/partner/SubscribedClients'
 import PartnerPayouts from './pages/partner/Payouts'
 import PartnerLeads from './pages/partner/Leads'
 import PartnerGeneralClients from './pages/partner/GeneralClients'
@@ -184,7 +185,9 @@ function App() {
           <Route path={ROUTES.PARTNER.DASHBOARD} element={<PartnerLayout />}>
             <Route index element={<PartnerDashboard />} />
             <Route path="network" element={<PartnerNetwork />} />
-            <Route path="orders" element={<PartnerOrders />} />
+            <Route path="saas-clients" element={<PartnerSaasClients />} />
+            <Route path="subscribed-clients" element={<PartnerSubscribedClients />} />
+            <Route path="orders" element={<PartnerSubscribedClients />} />
             <Route path="payouts" element={<PartnerPayouts />} />
             <Route path="leads" element={<PartnerLeads />} />
             <Route path="general-clients" element={<PartnerGeneralClients />} />

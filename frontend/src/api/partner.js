@@ -311,9 +311,15 @@ export const bulkAssignLeads = (data) => {
 }
 
 // ─── Partner General Clients & Services (Non-Subscription Customized Clients) ───
-export const getPartnerGeneralClients = (params) => {
-  const queryStr = params ? '?' + new URLSearchParams(params).toString() : ''
-  return partnerFetch('GET', `/partner/general-clients${queryStr}`)
+export const getPartnerGeneralClients = (params = {}) => {
+  const query = new URLSearchParams()
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== '' && v !== false && v !== undefined && v !== null && v !== 'all') {
+      query.set(k, v)
+    }
+  })
+  const queryString = query.toString()
+  return partnerFetch('GET', `/partner/general-clients${queryString ? `?${queryString}` : ''}`)
 }
 
 export const getPartnerGeneralClientById = (id) =>
@@ -326,49 +332,91 @@ export const updatePartnerGeneralClient = (id, data) =>
   partnerFetch('PUT', `/partner/general-clients/${id}`, data)
 
 export const updatePartnerGeneralClientStatus = (id, status) =>
-  partnerFetch('PUT', `/partner/general-clients/${id}/status`, { status })
+  partnerFetch('PATCH', `/partner/general-clients/${id}/status`, { status })
 
-export const deletePartnerGeneralClient = (id) =>
-  partnerFetch('DELETE', `/partner/general-clients/${id}`)
+export const recordPartnerGeneralClientFollowup = (clientId, data) =>
+  partnerFetch('POST', `/partner/general-clients/${clientId}/follow-up`, data)
+
+export const getPartnerGeneralClientFollowups = (clientId) =>
+  partnerFetch('GET', `/partner/general-clients/${clientId}/follow-ups`)
 
 export const getPartnerGeneralServices = () =>
   partnerFetch('GET', '/partner/general-services')
 
-export const createPartnerGeneralService = (data) =>
-  partnerFetch('POST', '/partner/general-services', data)
-
-export const updatePartnerGeneralService = (id, data) =>
-  partnerFetch('PUT', `/partner/general-services/${id}`, data)
-
-export const deletePartnerGeneralService = (id) =>
-  partnerFetch('DELETE', `/partner/general-services/${id}`)
-
 export const getPartnerClientQuotations = (clientId) =>
   partnerFetch('GET', `/partner/general-clients/${clientId}/quotations`)
 
-export const createPartnerQuotation = (clientId, data) =>
-  partnerFetch('POST', `/partner/general-clients/${clientId}/quotation`, data)
+export const getPartnerQuotationDetails = (quotationId) =>
+  partnerFetch('GET', `/partner/quotations/${quotationId}`)
 
-export const updatePartnerQuotation = (quotationId, data) =>
-  partnerFetch('PUT', `/partner/general-clients/quotations/${quotationId}`, data)
+export const createPartnerQuotation = (clientId, data) =>
+  partnerFetch('POST', `/partner/general-clients/${clientId}/quotations`, data)
 
 export const sendPartnerQuotationEmail = (quotationId) =>
-  partnerFetch('POST', `/partner/general-clients/quotations/${quotationId}/send-email`)
+  partnerFetch('POST', `/partner/quotations/${quotationId}/send`)
+
+export const generatePartnerQuotationInvoice = (quotationId, data = {}) =>
+  partnerFetch('POST', `/partner/quotations/${quotationId}/generate-invoice`, data)
 
 export const getPartnerInvoiceDownloadUrl = (quotationId) => {
   const token = localStorage.getItem('partner_token') || ''
-  return `${PARTNER_API}/partner/general-clients/quotations/${quotationId}/download-invoice?token=${token}`
+  return `${PARTNER_API}/partner/quotations/${quotationId}/download-invoice?token=${encodeURIComponent(token)}`
 }
 
-export const recordPartnerQuotationPayment = (quotationId, data) =>
-  partnerFetch('POST', `/partner/general-clients/quotations/${quotationId}/record-payment`, data)
+export const recordPartnerQuotationPayment = (quotationId, data) => {
+  if (data instanceof FormData) {
+    return partnerFetch('POST', `/partner/quotations/${quotationId}/record-payment`, data, true)
+  }
+  return partnerFetch('POST', `/partner/quotations/${quotationId}/record-payment`, data)
+}
 
-export const getCountryTaxes = () => partnerFetch('GET', '/country-taxes')
-export const updateCountryTax = (id, data) => partnerFetch('PUT', `/country-taxes/${id}`, data)
-export const setCountryPrice = (productId, data) => partnerFetch('POST', `/admin/products/${productId}/country-price`, data)
+// Read-only Country Taxes & Product Pricing references for Partners
+export const getPartnerCountryTaxes = () =>
+  partnerFetch('GET', '/partner/country-taxes')
+
+export const getPartnerProductsPricing = (countryCode = '') =>
+  partnerFetch('GET', `/partner/products-pricing${countryCode ? `?country=${encodeURIComponent(countryCode)}` : ''}`)
+
+export const getCountryTaxes = getPartnerCountryTaxes
 export const getPublicProductsForCountry = (countryCode = 'IN') =>
-  partnerFetch('GET', `/public/products?country=${countryCode}`)
-export const getSubscriptionClients = () => partnerFetch('GET', '/partner/my-orders')
+  partnerFetch('GET', `/public/subcategories-with-products?country=${encodeURIComponent(countryCode)}`)
+export const getSubscriptionClients = () => partnerFetch('GET', '/partner/clients')
+
+// ─── Partner SaaS Based & Subscription Clients ───────────────────────────────
+export const getPartnerClients = () =>
+  partnerFetch('GET', '/partner/clients')
+
+export const getPartnerClientById = (id) =>
+  partnerFetch('GET', `/partner/clients/${id}`)
+
+export const getPartnerClientOrdersTemp = () =>
+  partnerFetch('GET', '/partner/client-orders-temp')
+
+export const getPartnerDuePayments = () =>
+  partnerFetch('GET', '/partner/due-payments')
+
+export const getPartnerCustomizationRequests = (params = {}) => {
+  const query = new URLSearchParams()
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== '' && v !== false && v !== undefined && v !== null) {
+      query.set(k, v)
+    }
+  })
+  const queryString = query.toString()
+  return partnerFetch('GET', `/partner/customization/requests${queryString ? `?${queryString}` : ''}`)
+}
+
+export const updatePartnerClientDelivery = (clientId, deliveryAfter) =>
+  partnerFetch('PUT', `/partner/clients/${clientId}/delivery`, { delivery_after: deliveryAfter })
+
+export const intakePartnerOfflineClient = (data) =>
+  partnerFetch('POST', '/partner/clients/offline-intake', data)
+
+export const importPartnerClientSchoolDb = (clientId) =>
+  partnerFetch('POST', `/partner/clients/${clientId}/import-db`)
+
+export const syncPartnerInstituteProDemoZip = () =>
+  partnerFetch('POST', '/partner/institute-pro/sync-demo-zip')
 
 export const getPartnerSignedAgreementDownloadUrl = () => {
   const token = localStorage.getItem('partner_token') || ''

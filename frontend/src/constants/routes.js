@@ -43,6 +43,8 @@ export const ROUTES = {
   PARTNER: {
     DASHBOARD: '/partner',
     NETWORK: '/partner/network',
+    SAAS_CLIENTS: '/partner/saas-clients',
+    SUBSCRIBED_CLIENTS: '/partner/subscribed-clients',
     ORDERS: '/partner/orders',
     PAYOUTS: '/partner/payouts',
     LOGIN: '/partner/login',
